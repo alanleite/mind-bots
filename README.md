@@ -66,6 +66,17 @@ Output: `mind-bots/dist/mind-bots`. Other system: `bun build.ts bun-linux-x64`.
 
 `bun mind-bots/npm/pack.ts <folder with mind-bots-macos-arm64 and mind-bots-linux-x64>` assembles `mind-bots` (a small Node launcher) and one `@alanleite/mind-bots-<system>` package per system (`darwin-arm64`, `linux-x64`), and runs `npm pack` on each; it does not publish.
 
+## Releasing
+
+The version lives in one place: `const version` in `mind-bots/main.ts`; the packages and `--version` read it. To release:
+
+1. Change `version` in `mind-bots/main.ts` and commit it.
+2. Tag it and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z` (the tag must equal `v` plus the version, or the workflow stops).
+3. `.github/workflows/publish.yml` runs the tests and `tsc`, builds the macOS arm64 and Linux x64 binaries (both cross-compiled on Linux), packs and publishes `@alanleite/mind-bots-darwin-arm64`, `@alanleite/mind-bots-linux-x64` and then `mind-bots`, with provenance and no stored token.
+4. If npm stages the packages instead of publishing them, approve them on npmjs.com (user menu, Staged Packages) or with `npm stage approve`; the workflow prints a reminder.
+
+One-time setup, for each of the three packages on npmjs.com (package Settings, Trusted Publisher, GitHub Actions): owner (the account that owns github.com/alanleite/mind-bots), repository `mind-bots`, workflow filename `publish.yml`, environment empty. If npmjs.com does not let you configure a Trusted Publisher for a package that does not exist yet, publish the first version of each package by hand with `npm publish --access public` from the packed `.tgz` files, then add the Trusted Publisher.
+
 ## License
 
 MIT, see `LICENSE`.

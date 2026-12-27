@@ -1,5 +1,5 @@
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 
 export type System = { key: string; os: string; cpu: string; source: string; file: string }
 
@@ -56,7 +56,13 @@ const run = (cwd: string, cmd: string[]) => {
 
 const main = () => {
   const here = import.meta.dir
-  const [binaries, out = join(here, "dist")] = process.argv.slice(2)
+  if (process.argv[2] === "--version") {
+    console.log(versionOf(readFileSync(join(here, "../main.ts"), "utf8")))
+    return
+  }
+  const [given, outGiven = join(here, "dist")] = process.argv.slice(2)
+  const binaries = given && resolve(given)
+  const out = resolve(outGiven)
   if (!binaries) {
     console.error("usage: bun npm/pack.ts <folder with mind-bots-macos-arm64 and mind-bots-linux-x64> [output folder]")
     process.exit(1)

@@ -1,4 +1,4 @@
-node_modules/
+node_modules
 **/dist/*
 !mind-bots/dist/assets.d.ts
 .DS_Store
