@@ -68,6 +68,7 @@ const icons = {
   more: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="13" cy="8" r="1.5"/></svg>',
   plus: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>',
   send: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg>',
+  stop: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>',
   busy: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 2.5a5.5 5.5 0 1 1-5.5 5.5"/></svg>',
 }
 const taskMarks = { pending: "○", in_progress: "◐", done: "✓" }
@@ -782,6 +783,38 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     armed = false
   }
 
+  const interruptOffered = (session: Session): boolean => {
+    const agent = session.agent
+    const asking = agent?.state === "waiting_user"
+    if (!agent || !(agent.state === "working" || asking)) return false
+    return (asking || quietSubagent(session) === undefined) && foreignOf(session) === undefined && can(agent.provider, "interrupt")
+  }
+
+  const paintSend = (session: Session) => {
+    const agent = session.agent
+    const ended = agent?.state === "done" || agent?.state === "failed"
+    const waiting = sending.has(session.id)
+    const stopping = interrupting.has(session.id)
+    const stop = !waiting && interruptOffered(session) && draft.value.trim() === "" && picker.ready(session.id).length === 0 && !picker.busy(session.id)
+    send.dataset.mode = stop ? "stop" : "send"
+    send.type = stop ? "button" : "submit"
+    send.disabled = stop ? !online() || stopping : !online() || ended || waiting || selecting.has(session.id)
+    send.classList.toggle("busy", waiting)
+    send.classList.toggle("stop", stop)
+    send.classList.toggle("armed", stop && armed)
+    send.innerHTML = waiting ? icons.busy : stop ? icons.stop : icons.send
+    const label = waiting ? t("modal.sending") : !stop ? t("modal.send") : stopping ? t("modal.stopping") : armed ? t("modal.confirm") : t("modal.stop")
+    send.setAttribute("aria-label", label)
+    send.title = !stop ? label : armed ? t("modal.stopArmedTitle") : t("modal.stopTitle")
+    send.setAttribute("aria-busy", String(waiting || (stop && stopping)))
+  }
+
+  const paintStops = () => {
+    if (!lastSession) return
+    renderActions(lastSession)
+    paintSend(lastSession)
+  }
+
   const renderActions = (session: Session) => {
     const agent = session.agent
     scheduleButton.hidden = !agent || !core.live
@@ -797,7 +830,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
       disarm()
     }
     const stopping = interrupting.has(session.id)
-    stopButton.hidden = !working || (!asking && quietSubagent(session) !== undefined) || foreignOf(session) !== undefined || (agent !== undefined && !can(agent.provider, "interrupt"))
+    stopButton.hidden = !interruptOffered(session) || (agent !== undefined && can(agent.provider, "sendMessage"))
     stopButton.disabled = !online() || stopping
     stopButton.classList.toggle("armed", armed)
     stopButton.textContent = stopping ? t("modal.stopping") : armed ? t("modal.confirm") : t("modal.stop")
@@ -1565,15 +1598,11 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     const waiting = sending.has(session.id)
     draft.disabled = !online() || ended
     draft.readOnly = waiting
-    send.disabled = !online() || ended || waiting || selecting.has(session.id)
     picker.setEnabled(online() && !ended && !waiting)
     plus.disabled = !online() || ended || waiting
     if (plus.disabled) setKinds(false)
     dictation.setEnabled(online() && !ended)
-    send.classList.toggle("busy", waiting)
-    send.innerHTML = waiting ? icons.busy : icons.send
-    send.setAttribute("aria-label", waiting ? t("modal.sending") : t("modal.send"))
-    send.setAttribute("aria-busy", String(waiting))
+    paintSend(session)
     draft.placeholder = !core.live ? t("modal.noServerSend") : !online() ? t("modal.noConnection") : ended ? t("modal.agentEnded") : t("modal.message")
     grow()
   }
@@ -2070,6 +2099,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
   draft.addEventListener("input", () => {
     grow()
     if (current) drafts.set(current, draft.value)
+    if (lastSession) paintSend(lastSession)
   })
   const setMenu = (open: boolean) => {
     menu.hidden = !open
@@ -2158,22 +2188,28 @@ export const createSessionModal = (deps: Deps): SessionModal => {
       }
     })
   })
-  stopButton.addEventListener("click", () => {
+  const interrupt = () => {
     const id = current
     if (!id || interrupting.has(id)) return
     if (!armed) {
       armed = true
       armTimer = window.setTimeout(() => {
         disarm()
-        if (lastSession) renderActions(lastSession)
+        paintStops()
       }, armMs)
-      if (lastSession) renderActions(lastSession)
+      paintStops()
       return
     }
     disarm()
     interrupting.add(id)
     if (!dispatch({ type: "interruptAgent", id })) interrupting.delete(id)
     refresh()
+  }
+  stopButton.addEventListener("click", interrupt)
+  send.addEventListener("click", (event) => {
+    if (send.dataset.mode !== "stop") return
+    event.preventDefault()
+    interrupt()
   })
   untrackButton.addEventListener("click", () => {
     const id = current

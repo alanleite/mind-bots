@@ -615,6 +615,8 @@
     display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
   .s-send svg { width: 16px; height: 16px; }
   .s-send.busy svg { animation: s-spin 1s linear infinite; }
+  .s-send.stop { background: var(--ink); color: var(--surface) !important; }
+  .s-send.stop.armed { background: var(--fail-strong); color: var(--on-solid) !important; }
   @keyframes s-spin { to { transform: rotate(360deg); } }
   .s-primary:disabled, .s-send:disabled, .s-secondary:disabled { opacity: .4; cursor: default; }
   .s-plus-wrap { flex: none; }
