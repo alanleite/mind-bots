@@ -94,7 +94,7 @@ test("changing the folder: the map only changes when the harness confirms; a non
   await still.act({ type: "createNode", id: "m", parent: "root", title: "do" })
   await still.act(start("m", "/simulated/other"))
   await until(still, (state) => state.map.nodes.m!.agent !== undefined)
-  expect(await still.act({ type: "changeFolder", id: "m", folder: "/simulated/new" })).toEqual({ ok: false, error: "provider simulated does not support changing a session's folder" })
+  expect(await still.act({ type: "changeFolder", id: "m", folder: "/simulated/new" })).toEqual({ ok: false, error: "provider simulated does not support changing a session's folder; start a new session in that folder" })
 })
 
 test("changing the folder of an imported session to another folder works and the node stays where it is", async () => {

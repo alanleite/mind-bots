@@ -1045,7 +1045,7 @@ test("OpenCode read-only: dragging a session under another folder only changes t
   await border.act({ type: "importGroup", provider: "opencode", key: "/x/proj" })
   await border.act({ type: "importGroup", provider: "opencode", key: "/y/other" })
   expect(await border.act({ type: "moveNode", id: "agent:ses_b", parent: "project:/y/other" })).toMatchObject({ ok: true, errors: [] })
-  expect(await border.act({ type: "changeFolder", id: "agent:ses_b", folder: "/y/other" })).toEqual({ ok: false, error: "provider opencode does not support changing a session's folder" })
+  expect(await border.act({ type: "changeFolder", id: "agent:ses_b", folder: "/y/other" })).toEqual({ ok: false, error: "provider opencode does not support changing a session's folder; start a new session in that folder" })
   expect(fake.writes).toEqual([])
 })
 

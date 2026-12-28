@@ -29,9 +29,16 @@ import {
   type TailState,
 } from "./claude-code-transcript"
 import { projectFacts, projectGroup } from "./opencode-sessions"
-import { catalogPage, cleanFolder, type CatalogItem, type Host, type ModelInfo, type Provider } from "./provider"
+import { catalogPage, cleanFolder, type CatalogItem, type Host, type ModelInfo, type Place, type Provider } from "./provider"
 import { recognitionEvent, recognize, type Recognition } from "./references"
 import { adoptChildren, describeFixes, followed, followsTitle, groupPlacement, nodeOfSession, placeSession, touched, unownedSessions, type SessionHint } from "./sessions"
+
+export const localPlace = async (asked: string): Promise<Place> => {
+  const folder = cleanFolder(asked)
+  if (!folder.startsWith("/")) throw new Error(`write the absolute path of the folder (starts with /): ${asked}`)
+  if (!existsSync(folder) || !statSync(folder).isDirectory()) throw new Error(`the folder ${folder} does not exist (or is not a folder)`)
+  return { folder, group: projectFacts(folder) }
+}
 
 export const claudeCodeName = "claude-code"
 
@@ -581,12 +588,7 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
       return { messages: [...all.slice(-limit), ...asked], more: all.length > limit }
     },
     groups: groupList,
-    locate: async (asked) => {
-      const folder = cleanFolder(asked)
-      if (!folder.startsWith("/")) throw new Error(`write the absolute path of the folder (starts with /): ${asked}`)
-      if (!existsSync(folder) || !statSync(folder).isDirectory()) throw new Error(`the folder ${folder} does not exist (or is not a folder)`)
-      return { folder, group: projectFacts(folder) }
-    },
+    locate: localPlace,
     catalog: async (request) => {
       await scan()
       await readRegistry()

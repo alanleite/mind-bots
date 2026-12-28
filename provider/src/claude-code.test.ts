@@ -273,5 +273,5 @@ test("folder in Claude Code: the group is the folder itself, checked on disk; st
   expect(fakes.find((fake) => fake.args.includes("--session-id"))!.cwd).toBe(fresh)
   expect(border.state().map.nodes.n1!.agent!.harness).toMatchObject({ group: { key: fresh, title: "fresh" }, folder: fresh })
   expect(provider.regroup).toBeUndefined()
-  expect(await border.act({ type: "changeFolder", id: "n1", folder: root })).toEqual({ ok: false, error: `provider ${claudeCodeName} does not support changing a session's folder` })
+  expect(await border.act({ type: "changeFolder", id: "n1", folder: root })).toEqual({ ok: false, error: `provider ${claudeCodeName} does not support changing a session's folder; start a new session in that folder` })
 })

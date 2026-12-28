@@ -210,6 +210,22 @@ test("control: starts the session in the folder with model and level, sends agai
   expect((await border.models(codexName, {})).models.map((model) => model.ref)).toEqual(["acme-large", "acme-small"])
 })
 
+test("typed folder: the session starts in any existing absolute folder, even one Codex never saw; changing a started session's folder is refused naming what is possible", async () => {
+  const { border, provider, daemon, root } = await setup()
+  await provider.observe!(border.host, { control: true })
+  const fresh = join(root, "fresh")
+  mkdirSync(fresh)
+  expect(await border.locate(codexName, `${fresh}/`)).toEqual({ folder: fresh, group: { key: fresh, title: "fresh" } })
+  await expect(border.locate(codexName, join(root, "missing"))).rejects.toMatchObject({ code: "folder-unknown" })
+  await expect(border.locate(codexName, "relative")).rejects.toMatchObject({ code: "folder-unknown" })
+  await border.act({ type: "createNode", id: "n1", parent: "root", title: "say hello" })
+  expect(await border.act({ type: "changeFolder", id: "n1", folder: fresh })).toMatchObject({ ok: true })
+  expect(await border.act({ type: "startAgent", id: "n1", role: "orchestrator", provider: codexName, model: "acme-small" })).toMatchObject({ ok: true, errors: [] })
+  expect(daemon.calls.find((call) => call.method === "thread/start")!.params).toEqual({ cwd: fresh, model: "acme-small" })
+  expect(border.state().map.nodes.n1!.agent).toMatchObject({ role: "orchestrator", harness: { group: { key: fresh, title: "fresh" }, folder: fresh } })
+  expect(await border.act({ type: "changeFolder", id: "n1", folder: root })).toEqual({ ok: false, error: "provider codex does not support changing a session's folder; start a new session in that folder" })
+})
+
 test("clear refusals: no login, a session open in another Codex process and a subagent that does not accept direct messages", async () => {
   const { border, provider, daemon, work } = await setup()
   await provider.observe!(border.host, { control: true })

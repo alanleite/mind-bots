@@ -377,7 +377,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
       if (current !== id) return
       if (result.ok) return settle(result.place)
       if (mode === "session") return say(t("modal.sentence", { text: capital(result.error) }), "error")
-      groupNote = { text: t("modal.writeAnotherFolder", { text: capital(result.error) }), tone: "error" }
+      groupNote = { text: t(result.code === "folder-unsupported" ? "modal.sentence" : "modal.writeAnotherFolder", { text: capital(result.error) }), tone: "error" }
       refresh()
     })
   }

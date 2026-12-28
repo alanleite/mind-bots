@@ -366,7 +366,7 @@ export const createBorder = (map: MindMap, providers: Record<string, Provider>, 
   const locateIn = async (name: string, folder: string): Promise<Place> => {
     const provider = Object.hasOwn(providers, name) ? providers[name] : undefined
     if (!provider) throw new Error(`unknown provider: ${name}`)
-    if (!provider.locate) throw Object.assign(new Error(`provider ${name} does not support choosing the folder; choose one of its groups`), { code: "folder-unsupported" })
+    if (!provider.locate) throw Object.assign(new Error(`provider ${name} does not support choosing the folder of its sessions`), { code: "folder-unsupported" })
     try {
       return await provider.locate(folder)
     } catch (error) {
@@ -379,7 +379,7 @@ export const createBorder = (map: MindMap, providers: Record<string, Provider>, 
     const folder = action.folder ?? (action.type === "startAgent" && !node?.agent ? node?.folder : undefined)
     const name = action.type === "startAgent" ? (folder === undefined ? undefined : action.provider) : node?.agent?.provider
     if (name === undefined || typeof folder !== "string" || folder === "") return action
-    if (action.type === "changeFolder" && Object.hasOwn(providers, name) && !providers[name]!.regroup) return { ok: false, error: `provider ${name} does not support changing a session's folder` }
+    if (action.type === "changeFolder" && Object.hasOwn(providers, name) && !providers[name]!.regroup) return { ok: false, error: `provider ${name} does not support changing a session's folder; start a new session in that folder` }
     try {
       const place = await locateIn(name, folder)
       if (action.folder === undefined && (Object.hasOwn(state.map.nodes, action.id) ? state.map.nodes[action.id]!.folder : undefined) !== folder)

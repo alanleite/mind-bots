@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import type { AgentState, MindMap, ModelSelection } from "../../core/index"
-import { childEnv } from "./claude-code"
+import { childEnv, localPlace } from "./claude-code"
 import type { Line } from "./claude-code-transcript"
 import {
   closeRequest,
@@ -404,23 +404,25 @@ export const createCodexProvider = (config: CodexConfig): Provider => {
         listeners.delete(listener)
       }
     },
-    start: async (request, model, group, reasoning) => {
-      if (group === undefined || !existsSync(group)) throw new Error(`the group's folder does not exist: ${group ?? "(none)"}`)
+    start: async (request, model, groupKey, reasoning, folder) => {
+      const asked = folder ?? groupKey
+      if (asked === undefined || !existsSync(asked)) throw new Error(`the group's folder does not exist: ${asked ?? "(none)"}`)
       const r = await connection()
       await requireLogin(r)
       return queue(async () => {
-        const started: Line = await r.call("thread/start", { cwd: group, ...(model ? { model } : {}) })
+        const started: Line = await r.call("thread/start", { cwd: asked, ...(model ? { model } : {}) })
         const thread: Line = started?.thread
         if (typeof thread?.id !== "string") throw new Error("Codex did not return the created session")
         ours.add(thread.id)
         humans.add(thread.id)
         threads.set(thread.id, thread)
         subscribed.add(thread.id)
+        const cwd = cwdOf(thread) ?? asked
         emit([
           {
             type: "agentStarted",
             agentRef: thread.id,
-            harness: { group: projectFacts(group), lastActivity: now(), interaction: { human: true } },
+            harness: { group: projectFacts(cwd), folder: cwd, lastActivity: now(), interaction: { human: true } },
             title: request,
             provider: codexName,
             model: typeof started.model === "string" ? started.model : (model ?? "default"),
@@ -495,6 +497,7 @@ export const createCodexProvider = (config: CodexConfig): Provider => {
       return { messages: [...all.slice(-limit), ...pendingMessages(codex, ref)], more: all.length > limit || cursor !== null }
     },
     groups: groupList,
+    locate: localPlace,
     catalog: async (request) => {
       const list = await groupList()
       const map = host?.map()
