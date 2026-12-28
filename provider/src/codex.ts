@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { connect as connectSocket } from "node:net"
 import { WebSocket } from "ws"
 import type { AgentState, MindMap, ModelSelection } from "../../core/index"
 import { childEnv, localPlace } from "./claude-code"
@@ -80,7 +81,7 @@ export const connectDaemon =
   (bin: string, home: string): Connect =>
   async (handlers) => {
     const socket = await startDaemon(bin, home)
-    const ws = new WebSocket(`ws+unix://${socket}:/`)
+    const ws = new WebSocket("ws://localhost/", { createConnection: () => connectSocket(socket) })
     const pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>()
     let next = 1
     await new Promise<void>((resolve, reject) => {

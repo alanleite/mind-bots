@@ -126,6 +126,10 @@ const load = (config: TranscribeConfig): Promise<Addon> => {
   return addon
 }
 
+export const markEngineFailed = (failure: string): void => {
+  engineFailure = failure
+}
+
 export const warm = async (config: TranscribeConfig): Promise<string | null> => {
   if (!config.engine) return voiceProblem(config)
   if (config.engine.kind === "addon") return load(config).then(() => null, () => engineFailure)

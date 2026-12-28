@@ -98,8 +98,10 @@ jobs:
           app/node_modules/.bin/mind-bots --port 4599 --data "$RUNNER_TEMP/data" > "$RUNNER_TEMP/run.log" 2>&1 &
           pid=$!
           for _ in $(seq 1 30); do curl -fs http://127.0.0.1:4599/ > /dev/null && break; sleep 1; done
-          curl -fs http://127.0.0.1:4599/ | grep -q "<html"
+          curl -fs http://127.0.0.1:4599/ -o "$RUNNER_TEMP/page.html"
+          grep -q "<html" "$RUNNER_TEMP/page.html"
           kill "$pid"
+          wait "$pid"
           cat "$RUNNER_TEMP/run.log"
           test -s "$RUNNER_TEMP/data/map.db"
 

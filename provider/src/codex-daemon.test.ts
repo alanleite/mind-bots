@@ -14,7 +14,7 @@ afterEach(async () => {
 })
 
 const daemon = async (): Promise<{ bin: string; seen: string[] }> => {
-  const dir = await mkdtemp(join(tmpdir(), "mv-codex-"))
+  const dir = await mkdtemp(join(tmpdir(), "mv codex "))
   cleanup.push(() => rm(dir, { recursive: true, force: true }))
   const socket = join(dir, "s.sock")
   const seen: string[] = []

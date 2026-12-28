@@ -25,12 +25,32 @@ const isAlive = (pid: number) => {
   }
 }
 
+const claims = new Map<string, number>()
+
 const claim = (path: string) => {
+  const held = claims.get(path)
+  if (held !== undefined) return void claims.set(path, held + 1)
   const owner = `${path}.owner`
-  const pid = existsSync(owner) ? Number(readFileSync(owner, "utf8")) : 0
-  if (pid > 0 && pid !== process.pid && isAlive(pid)) throw new Error(`${path} is in use by the process ${pid}`)
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      writeFileSync(owner, String(process.pid), { flag: "wx" })
+      break
+    } catch (error) {
+      if ((error as { code?: string }).code !== "EEXIST" || attempt > 0) throw error
+      const pid = Number(readFileSync(owner, "utf8"))
+      if (pid > 0 && pid !== process.pid && isAlive(pid)) throw new Error(`${path} is in use by the process ${pid}`)
+      rmSync(owner, { force: true })
+    }
+  }
+  claims.set(path, 1)
   rmSync(`${path}.lock`, { recursive: true, force: true })
-  writeFileSync(owner, String(process.pid))
+}
+
+const release = (path: string) => {
+  const held = claims.get(path) ?? 0
+  if (held > 1) return void claims.set(path, held - 1)
+  claims.delete(path)
+  rmSync(`${path}.owner`, { force: true })
 }
 
 const transaction = (db: InstanceType<typeof Database>, work: () => void) => {
@@ -46,13 +66,18 @@ const transaction = (db: InstanceType<typeof Database>, work: () => void) => {
 
 const open = (path: string) => {
   claim(path)
-  const db = new Database(path)
-  db.exec("PRAGMA locking_mode = EXCLUSIVE")
-  db.exec("PRAGMA journal_mode = DELETE")
-  db.exec("PRAGMA locking_mode = NORMAL")
-  db.exec("SELECT count(*) FROM sqlite_master")
-  if (!existsSync(`${path}-wal`)) rmSync(`${path}-shm`, { force: true })
-  return db
+  try {
+    const db = new Database(path)
+    db.exec("PRAGMA locking_mode = EXCLUSIVE")
+    db.exec("PRAGMA journal_mode = DELETE")
+    db.exec("PRAGMA locking_mode = NORMAL")
+    db.exec("SELECT count(*) FROM sqlite_master")
+    if (!existsSync(`${path}-wal`)) rmSync(`${path}-shm`, { force: true })
+    return db
+  } catch (error) {
+    release(path)
+    throw error
+  }
 }
 
 export const createSqliteStore = (path: string): Store => {
@@ -105,8 +130,9 @@ export const createSqliteStore = (path: string): Store => {
       savedConversations = new Map(conversations.map(([id, messages]) => [id, JSON.stringify(messages)]))
     },
     close: () => {
-      if (db.isOpen) db.close()
-      rmSync(`${path}.owner`, { force: true })
+      if (!db.isOpen) return
+      db.close()
+      release(path)
     },
   }
 }

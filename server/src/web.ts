@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
 import type { AddressInfo } from "node:net"
 import { Readable } from "node:stream"
+import { pipeline } from "node:stream/promises"
 import type { ReadableStream as WebStream } from "node:stream/web"
 import { WebSocketServer, type WebSocket } from "ws"
 
@@ -48,7 +49,7 @@ const respond = async (response: ServerResponse, answer: Response) => {
   if (cookies.length > 0) headers["set-cookie"] = cookies
   response.writeHead(answer.status, headers)
   if (!answer.body) return void response.end()
-  Readable.fromWeb(answer.body as unknown as WebStream).pipe(response)
+  await pipeline(Readable.fromWeb(answer.body as unknown as WebStream), response)
 }
 
 const serveRequest = (options: WebOptions) => async (request: IncomingMessage, response: ServerResponse) => {
@@ -59,8 +60,11 @@ const serveRequest = (options: WebOptions) => async (request: IncomingMessage, r
   try {
     await respond(response, await options.fetch(toRequest(request, controller.signal)))
   } catch {
-    if (!response.headersSent) response.writeHead(500, { "content-type": "text/plain" })
-    response.end("internal error")
+    if (response.headersSent) response.destroy()
+    else {
+      response.writeHead(500, { "content-type": "text/plain" })
+      response.end("internal error")
+    }
   }
 }
 
@@ -78,8 +82,15 @@ export const serveWeb = (options: WebOptions): Promise<WebServer> =>
     const sockets = new WebSocketServer({ noServer: true })
     const server = createServer(serveRequest(options))
     server.on("upgrade", (request, socket, head) => {
-      if (!options.accepts(new URL(request.url ?? "/", originOf(request)).pathname)) {
-        socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n")
+      const pathname = (() => {
+        try {
+          return new URL(request.url ?? "/", originOf(request)).pathname
+        } catch {
+          return undefined
+        }
+      })()
+      if (pathname === undefined || !options.accepts(pathname)) {
+        socket.write(`HTTP/1.1 ${pathname === undefined ? "400 Bad Request" : "404 Not Found"}\r\nConnection: close\r\n\r\n`)
         socket.destroy()
         return
       }

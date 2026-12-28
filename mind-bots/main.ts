@@ -6,7 +6,7 @@ import { boot } from "../server/src/boot"
 import { createSqliteStore } from "../server/src/sqlite-store"
 import { createAttachmentStore } from "../server/src/files"
 import { serveWeb } from "../server/src/web"
-import { maxAudioBytes, queueFull, release, transcribe, transcribeConfig, voiceProblem, voiceReason, voiceScript, warm } from "../front/transcribe"
+import { markEngineFailed, maxAudioBytes, queueFull, release, transcribe, transcribeConfig, voiceProblem, voiceReason, voiceScript, warm } from "../front/transcribe"
 import { indexHtml, script } from "./dist/assets"
 import { help, readOptions } from "./options"
 import { withLang } from "../front/src/i18n"
@@ -78,8 +78,10 @@ if (!voiceProblem(voice)) {
   void checkEngine(voiceDir(data), () => undefined)
     .then((problem) => problem ?? warm(voice))
     .then((failure) => {
-      if (failure) console.error(failure)
-      else if (Date.now() - asked > 3000) console.log(`voice engine ready after ${Math.round((Date.now() - asked) / 1000)}s`)
+      if (failure) {
+        markEngineFailed(failure)
+        console.error(failure)
+      } else if (Date.now() - asked > 3000) console.log(`voice engine ready after ${Math.round((Date.now() - asked) / 1000)}s`)
     })
 }
 const coreHttp = new URL(`http://127.0.0.1:${corePort}`)
@@ -116,7 +118,7 @@ const proxyFiles = async (request: Request, url: URL): Promise<Response> => {
   target.pathname = url.pathname
   target.search = url.search
   return globalThis
-    .fetch(target, { method: request.method, headers: type ? { "content-type": type } : undefined, body })
+    .fetch(target, { method: request.method, headers: type ? { "content-type": type } : undefined, body, signal: request.signal })
     .catch(() => Response.json({ error: "the core server did not respond" }, { status: 502 }))
 }
 
@@ -139,7 +141,7 @@ const server = await serveWeb({
     const upstream = new WebSocket(`ws://127.0.0.1:${corePort}`)
     upstream.on("open", () => queue.splice(0).forEach((message) => upstream.send(message)))
     upstream.on("message", (data, binary) => {
-      if (!binary) client.send(data.toString())
+      if (!binary && client.send(data.toString()) === 0) client.close()
     })
     upstream.on("close", () => client.close())
     upstream.on("error", () => client.close())

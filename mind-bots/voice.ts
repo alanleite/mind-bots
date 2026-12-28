@@ -141,21 +141,37 @@ export const install = async (dir: string, work: Plan): Promise<void> => {
   }
 }
 
+let pending = ""
+let ended = false
+
 export const readLine = (): Promise<string | null> =>
   new Promise((resolve) => {
-    let text = ""
-    const finish = (line: string | null) => {
+    const take = (): boolean => {
+      const end = pending.indexOf("\n")
+      if (end >= 0) {
+        resolve(pending.slice(0, end))
+        pending = pending.slice(end + 1)
+        return true
+      }
+      if (!ended) return false
+      resolve(pending === "" ? null : pending)
+      pending = ""
+      return true
+    }
+    if (take()) return
+    const done = () => {
       process.stdin.off("data", onData)
       process.stdin.off("end", onEnd)
       process.stdin.pause()
-      resolve(line)
     }
     const onData = (chunk: Buffer | string) => {
-      text += chunk.toString()
-      const end = text.indexOf("\n")
-      if (end >= 0) finish(text.slice(0, end))
+      pending += chunk.toString()
+      if (take()) done()
     }
-    const onEnd = () => finish(text === "" ? null : text)
+    const onEnd = () => {
+      ended = true
+      if (take()) done()
+    }
     process.stdin.on("data", onData)
     process.stdin.on("end", onEnd)
     process.stdin.resume()
