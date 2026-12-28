@@ -77,6 +77,7 @@
   .node.text { border-radius: 8px; }
 
   .row { display: flex; align-items: flex-start; padding: 8px 12px; }
+  .node:not(.text) .row.bare :is(.title, textarea) { text-align: center; }
   .node.root .row { padding: 9px 14px; }
   .node.group .row { padding: 7px 12px; }
   .node.group .title { white-space: nowrap; }
@@ -240,23 +241,23 @@
   .node.text.drop-into .row { --row: color-mix(in srgb, var(--c) 30%, var(--surface)); }
 
   .extra:empty { display: none; }
-  .agent { margin-top: calc(var(--sw) / 2 - 2px); padding: 8px 7px 7px; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 8px 8px;
-    background: var(--surface); font-size: 12px; line-height: 16px; color: var(--ink-3); overflow: hidden; }
-  .agent .model { font-size: 11px; color: var(--muted); }
-  .agent .activity { color: var(--ink-2); }
+  .agent { margin-top: calc(var(--sw) / 2 - 2px); padding: 5px 8px 6px; border: 1px solid var(--line-3); border-top: 0; border-radius: 0 0 8px 8px;
+    background: var(--surface); font-size: 10px; line-height: 14px; color: var(--ink-3); overflow: hidden; }
+  .agent .model { color: var(--muted); }
   .agent .line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .agent .head { font-weight: 600; color: var(--ink); }
+  .agent .head { font-size: 11px; font-weight: 500; color: var(--ink); }
+  .agent .dot { width: 6px; height: 6px; margin-right: 6px; vertical-align: 1px; }
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--faint); vertical-align: 0; }
   .working { background: var(--ok); } .waiting_user { background: var(--wait); }
   .failed { background: var(--fail); }
 
-  .st-working { background: var(--ok-soft); border-color: var(--ok-line); }
-  .st-waiting_user { background: var(--wait-soft); border-color: var(--wait-line); }
+  .st-working { background: color-mix(in srgb, var(--ok-soft) 50%, var(--surface)); border-color: var(--ok-line); }
+  .st-waiting_user { background: color-mix(in srgb, var(--wait-soft) 50%, var(--surface)); border-color: var(--wait-line); }
   .st-waiting_user .head { color: var(--wait-ink); }
-  .st-failed { background: var(--fail-soft); border-color: var(--fail-line); }
+  .st-failed { background: color-mix(in srgb, var(--fail-soft) 50%, var(--surface)); border-color: var(--fail-line); }
   .st-failed .head, .st-failed .activity { color: var(--fail-ink); }
-  .progress { display: flex; align-items: center; gap: 8px; height: 9px; margin: 4px 0; }
-  .progress span { white-space: nowrap; font-size: 11px; font-variant-numeric: tabular-nums; }
+  .progress { display: flex; align-items: center; gap: 8px; height: 14px; }
+  .progress span { white-space: nowrap; font-variant-numeric: tabular-nums; }
   .bar { flex: 1; height: 4px; border-radius: 2px; background: var(--track); overflow: hidden; }
   .bar i { display: block; height: 100%; border-radius: 2px; background: var(--muted); }
   .st-working .bar i { background: var(--ok); }

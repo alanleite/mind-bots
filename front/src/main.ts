@@ -23,7 +23,7 @@ import { createCore, type Core, type Status } from "./core-adapter"
 import { pastedTargets, shownTitle, urlOf } from "./link"
 import { dropActions, findDrop, type Drop } from "./drop"
 import { active, applyFilters, isSilent, parseFilters, withoutArchived, type Filtered, type Filters, type Tally, type Toggle } from "./filters"
-import { agentHeight, bends, branchPath, branchShape, depthOf, layoutSides, rootStroke, strokeOf, type Box, type Size } from "./layout"
+import { agentHeight, balancedRoom, bends, branchPath, branchShape, depthOf, layoutSides, rootStroke, strokeOf, type Box, type Size } from "./layout"
 import { navigate, type Direction } from "./navigation"
 import { createImporter } from "./importer"
 import { createSessionModal } from "./modal"
@@ -741,7 +741,8 @@ const handleWidth = (hidden: number): number => {
 const roomOf = (id: string): { left: number; right: number } => {
   const handles = handlesOf(id)
   const one = (hidden: number | null): number => (hidden === null ? 0 : Math.ceil(handleWidth(hidden) / 2))
-  return { left: one(handles.left), right: one(handles.right) }
+  const room = { left: one(handles.left), right: one(handles.right) }
+  return variantOf(id) !== "text" && !map?.nodes[id]?.icon ? balancedRoom(room) : room
 }
 
 const padOf = (variant: string): number => (variant === "root" ? 14 : variant === "text" ? 8 : 12)
@@ -1070,6 +1071,7 @@ const syncRec = (rec: Rec, node: MapNode) => {
   rec.row.style.paddingRight = room.right ? `${padOf(variant) + room.right}px` : ""
   rec.root.style.setProperty("--hy", `${(boxes[id]?.line ?? 10) - 9}px`)
   rec.icon.style.display = node.icon ? "" : "none"
+  rec.row.classList.toggle("bare", !node.icon)
   const chipText = chipLabel(id)
   const url = linkOf(node)
   rec.link.style.display = url ? "" : "none"

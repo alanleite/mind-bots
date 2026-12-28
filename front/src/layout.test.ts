@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { applyAction, validateMap } from "./core"
-import { agentHeight, layout, strokeOf, type Size } from "./layout"
+import { agentHeight, balancedRoom, layout, strokeOf, type Size } from "./layout"
 import { sampleMap } from "./sample"
 
 const plain = (): Size => ({ w: 100, h: 30, line: 28, filled: false })
@@ -65,9 +65,11 @@ test("root branches sit farther apart than ordinary siblings", () => {
 
 test("the agent card only has the lines that exist", () => {
   const base = { ref: "a", role: "lead", provider: "p", model: "m", state: "idle", contextUsed: 0 } as const
-  expect(agentHeight(base)).toBe(48)
-  expect(agentHeight({ ...base, activity: "lendo" })).toBe(64)
-  expect(agentHeight({ ...base, activity: "lendo", tasks: [{ title: "t", status: "done" }] })).toBe(81)
+  expect(agentHeight(base)).toBe(40)
+  expect(agentHeight({ ...base, activity: "lendo" })).toBe(54)
+  expect(agentHeight({ ...base, activity: "lendo", tasks: [{ title: "t", status: "done" }] })).toBe(68)
+  expect(agentHeight({ ...base, state: "working", activity: "", activityKind: "web" })).toBe(54)
+  expect(agentHeight({ ...base, activity: "searching", activityKind: "web" })).toBe(40)
 })
 
 const loaded = () => {
@@ -75,3 +77,9 @@ const loaded = () => {
   if (!result.ok) throw new Error("invalid map")
   return result.map
 }
+
+test("a pill without an icon reserves the handle room on both sides so its title stays centered", () => {
+  expect(balancedRoom({ left: 0, right: 9 })).toEqual({ left: 9, right: 9 })
+  expect(balancedRoom({ left: 11, right: 9 })).toEqual({ left: 11, right: 11 })
+  expect(balancedRoom({ left: 0, right: 0 })).toEqual({ left: 0, right: 0 })
+})

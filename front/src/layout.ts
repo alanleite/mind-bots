@@ -1,5 +1,6 @@
 import type { Agent, MapNode, MindMap, Side } from "./core"
 import { kidsOf } from "./view-tree"
+import { activityText } from "./session"
 
 export type Size = { w: number; h: number; line: number; filled: boolean; below?: { w: number; h: number } }
 export type Box = Size & { x: number; y: number }
@@ -47,7 +48,7 @@ export const layout = (
 }
 
 export const agentHeight = (agent: Agent): number =>
-  16 + 32 + ((agent.tasks ?? []).length ? 17 : 0) + (agent.activity ? 16 : 0)
+  12 + 28 + ((agent.tasks ?? []).length ? 14 : 0) + (activityText(agent) ? 14 : 0)
 
 export const depthOf = (map: MindMap, id: string): number => {
   let depth = 0
@@ -148,4 +149,9 @@ export const layoutSides = (
   for (const [id, box] of Object.entries(left))
     if (id !== rootId) boxes[id] = { ...box, x: rootW - box.x - box.w, y: box.y - anchor(left) }
   return { boxes, sides }
+}
+
+export const balancedRoom = (room: { left: number; right: number }): { left: number; right: number } => {
+  const side = Math.max(room.left, room.right)
+  return { left: side, right: side }
 }
