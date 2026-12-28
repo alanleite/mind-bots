@@ -18,7 +18,7 @@ import { clockState, clockSvg, nextLabel, shortLabel } from "./schedule"
 import { createChoiceMenu, type MenuItem } from "./choice-menu"
 import { createTabs } from "./tabs"
 import { createRefsPanel } from "./refs-panel"
-import { hasReferences } from "./ref-line"
+import { hasReferences, resolvePath } from "./ref-line"
 import { t } from "./i18n"
 import { diverges, filterModels, orderModels, levelLabel, levelsOf, loadAllModels, modelLabel, nextChoice, withModel, type Choice, type ModelInfo } from "./models"
 
@@ -1076,6 +1076,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     }
     const text = el("div", "s-text s-md")
     text.append(renderMarkdown(document, shownText(message, messages)))
+    placePaths(text)
     item.append(el("div", "s-who", whoLabel(message)), text)
     if (message.attachments?.length) item.append(attachmentsView(message.attachments, viewer.open))
     return item
@@ -1316,7 +1317,10 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     followEnd(() => {
       streamFor = now.messageId
       streamShown = now.text
-      if (now.text.length <= plainLimit) streamText.replaceChildren(renderMarkdown(document, now.text))
+      if (now.text.length <= plainLimit) {
+        streamText.replaceChildren(renderMarkdown(document, now.text))
+        placePaths(streamText)
+      }
       else if (streamText.firstChild?.nodeType === Node.TEXT_NODE && streamText.childNodes.length === 1) streamText.firstChild.textContent = now.text
       else streamText.replaceChildren(document.createTextNode(now.text))
       streamText.classList.toggle("s-md", now.text.length <= plainLimit)
@@ -1332,7 +1336,18 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     window.requestAnimationFrame(paintStream)
   })
 
+  let pathsFolder: string | undefined
+  const folderOfSession = (session: Session | null | undefined) => session?.agent?.harness?.folder ?? session?.folder ?? undefined
+  const placePaths = (box: HTMLElement, session = lastSession) => {
+    pathsFolder = folderOfSession(session)
+    for (const path of box.querySelectorAll<HTMLElement>(".md-path")) {
+      path.title = resolvePath(path.dataset.path ?? "", pathsFolder)
+      path.setAttribute("aria-label", `${path.textContent ?? ""} (${path.title})`)
+      if (path.nextElementSibling?.classList.contains("md-path-full")) path.nextElementSibling.textContent = path.title
+    }
+  }
   const renderChat = (session: Session) => {
+    if (folderOfSession(session) !== pathsFolder) placePaths(chat, session)
     chat.hidden = !session.agent
     const messages = session.messages
     const live = session.agent?.state === "working" || session.agent?.state === "waiting_user"

@@ -7,6 +7,7 @@ export type Inline =
   | { type: "em"; children: Inline[] }
   | { type: "code"; text: string }
   | { type: "link"; href: string; children: Inline[] }
+  | { type: "path"; path: string; children: Inline[] }
   | { type: "break" }
 
 export type Block =
@@ -31,6 +32,27 @@ const item = /^( *)([-*+]|\d{1,9}[.)])( +|$)(.*)$/
 export const safeHref = (href: string): string | null => {
   const trimmed = href.trim()
   return /^(https?:\/\/|mailto:)[^\s]+$/i.test(trimmed) ? trimmed : null
+}
+
+const decoded = (text: string): string => {
+  try {
+    return decodeURIComponent(text)
+  } catch {
+    return text
+  }
+}
+
+export const linkTarget = (href: string): { type: "link"; href: string } | { type: "path"; path: string } | null => {
+  const trimmed = href.trim()
+  const web = safeHref(trimmed)
+  if (web) return { type: "link", href: web }
+  if (/^file:\/\//i.test(trimmed)) {
+    const rest = decoded(trimmed.replace(/^file:\/\//i, ""))
+    const local = rest.startsWith("/") || /^localhost\//i.test(rest) ? rest.replace(/^localhost/i, "") : `//${rest}`
+    return { type: "path", path: /^\/[a-z]:[\\/]/i.test(local) ? local.slice(1) : local || "/" }
+  }
+  if (trimmed === "" || trimmed.startsWith("//") || trimmed.startsWith("#") || (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) && !/^[a-z]:[\\/]/i.test(trimmed))) return null
+  return { type: "path", path: decoded(trimmed) }
 }
 
 const splitRow = (line: string): string[] => {
@@ -125,13 +147,19 @@ export const parseInline = (source: string, depth = 0, links = true): Inline[] =
     let j = k + 2
     while (source[j] === " ") j += 1
     const from = j
-    for (let level = 0; j < source.length && !space(source[j]); j += 1) {
-      if (source[j] === "(") level += 1
-      else if (source[j] === ")") {
-        if (level === 0) break
-        level -= 1
+    if (source[j] === "<") {
+      let close = j + 1
+      while (close < source.length && close - j < 2048 && !"<>\n".includes(source[close]!)) close += source[close] === "\\" ? 2 : 1
+      if (source[close] !== ">") return null
+      j = close + 1
+    } else
+      for (let level = 0; j < source.length && !space(source[j]); j += 1) {
+        if (source[j] === "(") level += 1
+        else if (source[j] === ")") {
+          if (level === 0) break
+          level -= 1
+        }
       }
-    }
     const href = source.slice(from, j).replace(/^<(.*)>$/, "$1")
     while (source[j] === " ") j += 1
     if (source[j] === '"') {
@@ -172,11 +200,12 @@ export const parseInline = (source: string, depth = 0, links = true): Inline[] =
     }
     if (char === "[" && links && depth < maxDepth) {
       const found = link(i)
-      const href = found ? safeHref(found.href) : null
-      if (found && href) {
+      const target = found ? linkTarget(found.href) : null
+      if (found && target) {
         flush()
         const children = parseInline(found.label, depth + 1, false)
-        out.push({ type: "link", href, children: children.length > 0 ? children : [{ type: "text", text: href }] })
+        const shown = children.length > 0 ? children : [{ type: "text" as const, text: target.type === "link" ? target.href : target.path }]
+        out.push(target.type === "link" ? { type: "link", href: target.href, children: shown } : { type: "path", path: target.path, children: shown })
         i = found.end
         continue
       }
@@ -381,6 +410,16 @@ const inlineNodes = (doc: Document, inlines: Inline[]): Node[] =>
         appendAll(anchor, inlineNodes(doc, inline.children))
         return anchor
       }
+      case "path": {
+        const button = doc.createElement("button")
+        button.className = "md-path"
+        button.type = "button"
+        button.setAttribute("data-path", inline.path)
+        button.setAttribute("aria-expanded", "false")
+        button.title = inline.path
+        appendAll(button, inlineNodes(doc, inline.children))
+        return button
+      }
       default: {
         const element = doc.createElement(inline.type)
         appendAll(element, inlineNodes(doc, inline.children))
@@ -538,6 +577,18 @@ export const copyText = async (text: string, near: Element): Promise<boolean> =>
 }
 
 export const markdownClick = (target: EventTarget | null): boolean => {
+  const path = target instanceof Element ? target.closest<HTMLButtonElement>(".s-md .md-path") : null
+  if (path) {
+    const open = path.getAttribute("aria-expanded") !== "true"
+    path.setAttribute("aria-expanded", String(open))
+    if (open) {
+      const full = path.ownerDocument.createElement("span")
+      full.className = "md-path-full"
+      full.textContent = path.title
+      path.after(full)
+    } else if (path.nextElementSibling?.classList.contains("md-path-full")) path.nextElementSibling.remove()
+    return true
+  }
   const button = target instanceof Element ? target.closest<HTMLButtonElement>(".s-md .md-act") : null
   const box = button?.closest(".md-code, .md-tbl")
   if (!button || !box) return false
@@ -592,6 +643,9 @@ export const markdownCss = `
 .s-md li + li { margin-top: var(--md-item, 4px); }
 .s-md li::marker { color: var(--mv-muted); }
 .s-md a { color: var(--mv-link); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
+.s-md .md-path { display: inline; margin: 0; padding: 0; border: 0; background: none; font: inherit; color: var(--mv-link); text-align: inherit; text-decoration: underline dotted; text-underline-offset: 2px; overflow-wrap: anywhere; cursor: pointer; }
+.s-md .md-path:focus-visible { outline: 2px solid var(--mv-link); outline-offset: 1px; border-radius: 2px; }
+.s-md .md-path-full { margin-left: 4px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .85em; color: var(--mv-muted, inherit); overflow-wrap: anywhere; }
 .s-md code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .875em; }
 .s-md :not(pre) > code { padding: 1px 6px; border-radius: 6px; background: var(--mv-code-bg); color: var(--mv-code-ink); overflow-wrap: anywhere; }
 .s-md a > code { color: inherit; }

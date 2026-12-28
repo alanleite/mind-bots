@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { hasReferences, opens, referencesOf, refLine, restoredReference, shortFolder } from "./ref-line"
+import { hasReferences, opens, referencesOf, refLine, restoredReference, shortFolder, resolvePath } from "./ref-line"
 
 test("a deleted target comes back as a reference: link with the address without scheme, file with the path", () => {
   expect(restoredReference("https://example.com/a/")).toEqual({ kind: "link", title: "example.com/a", target: "https://example.com/a/" })
@@ -67,4 +67,20 @@ test("a long folder keeps its end, which is what distinguishes it", () => {
   expect(shortFolder("/home/user/Library/Shared Archive Storage/Backup Volume Archive/Documents")).toBe("…/Documents")
   expect(shortFolder("a/" + "x".repeat(40))).toBe(`…/${"x".repeat(40)}`)
   expect(shortFolder("/home/user/work/projects/app/lab/widgets/stub").length).toBeLessThanOrEqual(28)
+})
+
+test("a relative path resolves against the session folder like the provider's file references; absolute, home and drive paths stay", () => {
+  expect(resolvePath("../team-vault/projects/a b.md", "/home/user/work/project")).toBe("/home/user/work/team-vault/projects/a b.md")
+  expect(resolvePath("./notes/a.md", "/srv/repo")).toBe("/srv/repo/notes/a.md")
+  expect(resolvePath("notes/a.md", "/srv/repo/")).toBe("/srv/repo/notes/a.md")
+  expect(resolvePath("/etc/hosts", "/srv/repo")).toBe("/etc/hosts")
+  expect(resolvePath("~/a.md", "/srv/repo")).toBe("~/a.md")
+  expect(resolvePath("C:\\a.md", "/srv/repo")).toBe("C:\\a.md")
+  expect(resolvePath("notes/a.md", undefined)).toBe("notes/a.md")
+})
+
+test("a relative path against a Windows folder keeps the drive and the folder's separator", () => {
+  expect(resolvePath("../notes/a.md", "C:\\work\\app")).toBe("C:\\work\\notes\\a.md")
+  expect(resolvePath("notes/a.md", "D:/repo")).toBe("D:/repo/notes/a.md")
+  expect(resolvePath("\\\\server\\share\\a.md", "C:\\work")).toBe("\\\\server\\share\\a.md")
 })

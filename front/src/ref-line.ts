@@ -42,3 +42,16 @@ export const hasReferences = (node: MapNode): boolean => {
   const refs = referencesOf(node)
   return refs.items.length > 0 || refs.gone.length > 0 || refs.more > 0
 }
+
+export const resolvePath = (path: string, folder: string | undefined): string => {
+  if (!folder || path.startsWith("/") || path.startsWith("~") || /^[a-z]:[\\/]/i.test(path) || path.startsWith("\\")) return path
+  const drive = /^([a-z]:)[\\/]/i.exec(folder)?.[1]
+  const sep = drive && folder.includes("\\") ? "\\" : "/"
+  const segments: string[] = []
+  for (const segment of `${drive ? folder.slice(drive.length) : folder}/${path}`.split(/[\\/]/)) {
+    if (segment === "" || segment === ".") continue
+    if (segment === "..") segments.pop()
+    else segments.push(segment)
+  }
+  return `${drive ?? ""}${sep}${segments.join(sep)}`
+}

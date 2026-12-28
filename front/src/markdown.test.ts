@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { maxLines, parseInline, parseMarkdown, renderMarkdown, safeHref, wrapsCode, type Block } from "./markdown"
+import { linkTarget, maxLines, parseInline, parseMarkdown, renderMarkdown, safeHref, wrapsCode, type Block } from "./markdown"
 
 const text = (value: string) => ({ type: "text" as const, text: value })
 
@@ -249,4 +249,45 @@ test("a table carries its source markdown for copying, with wrap and copy action
   expect(out).toContain(`<div className="md-tbl" data-source="${source}">`)
   expect(out).toContain('data-md="wrap" aria-label="Wrap lines" title="Wrap lines" aria-pressed="true"')
   expect(out).toContain('data-md="copy" aria-label="Copy table as markdown"')
+})
+
+test("a link to a path renders as a path, decoded, whatever its form; web links stay links and other schemes stay text", () => {
+  const message = "O roteiro com prioridades e tickets do [charter](../team-vault/projects/Vendor%20Review/Vendor%20Review%20-%20Scope%20Charter.md) já serve quase como está."
+  expect(parseInline(message)).toEqual([
+    text("O roteiro com prioridades e tickets do "),
+    { type: "path", path: "../team-vault/projects/Vendor Review/Vendor Review - Scope Charter.md", children: [text("charter")] },
+    text(" já serve quase como está."),
+  ])
+  const path = (source: string) => (parseInline(source)[0] as { path?: string }).path
+  expect(path("[a](./notes/a.md)")).toBe("./notes/a.md")
+  expect(path("[a](notes/a.md)")).toBe("notes/a.md")
+  expect(path("[a](/home/user/project/a.md:12)")).toBe("/home/user/project/a.md:12")
+  expect(path("[a](~/notes/a.md)")).toBe("~/notes/a.md")
+  expect(path("[a](file:///home/user/My%20Notes/a.md)")).toBe("/home/user/My Notes/a.md")
+  expect(path("[a](<docs/My Notes/a (draft).md>)")).toBe("docs/My Notes/a (draft).md")
+  expect(path("[a](docs/a_(draft).md)")).toBe("docs/a_(draft).md")
+  expect(path("[a](C:\\work\\a.md)")).toBe("C:\\work\\a.md")
+  expect(path("[a](docs/100%.md)")).toBe("docs/100%.md")
+  expect(parseInline("[](docs/a.md)")).toEqual([{ type: "path", path: "docs/a.md", children: [text("docs/a.md")] }])
+  expect(linkTarget("https://example.org/a%20b")).toEqual({ type: "link", href: "https://example.org/a%20b" })
+  for (const unsafe of ["javascript:alert(1)", "JaVaScRiPt:alert(1)", "data:text/html,x", "vbscript:x", "//evil.com", "#top", "ftp://x", ""]) expect(linkTarget(unsafe)).toBeNull()
+})
+
+test("a path link renders as a button that shows its path, never as an anchor", () => {
+  const out = flat(renderMarkdown(fakeDocument(), "see [charter](../a%20b/c.md) and [site](https://example.org)") as unknown as Fake)
+  expect(out).toBe('<#fragment><p>see <button className="md-path" type="button" data-path="../a b/c.md" aria-expanded="false" title="../a b/c.md">charter</button> and <a href="https://example.org" target="_blank" rel="noopener noreferrer">site</a></p></#fragment>')
+})
+
+test("an unclosed angle target stays text and never swallows a later link; file: keeps the server and drives", () => {
+  expect(parseInline("[broken](<missing) then [site](<https://example.org>)")).toEqual([
+    text("[broken](<missing) then "),
+    { type: "link", href: "https://example.org", children: [text("site")] },
+  ])
+  const path = (source: string) => (parseInline(source)[0] as { path?: string }).path
+  expect(path("[a](file://fileserver/share/a.md)")).toBe("//fileserver/share/a.md")
+  expect(path("[a](file:///C:/work/a.md)")).toBe("C:/work/a.md")
+  expect(path("[a](file://localhost/etc/hosts)")).toBe("/etc/hosts")
+  const started = performance.now()
+  parseInline(`[a](<${"x".repeat(200_000)}`)
+  expect(performance.now() - started).toBeLessThan(200)
 })
