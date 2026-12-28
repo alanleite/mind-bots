@@ -928,7 +928,10 @@ const createRec = (id: string): Rec => {
     const target = event.target as HTMLElement
     if (view.virtual[id]?.type === "section" && !target.closest(".handle")) toggle(id)
     else if ((target.closest(".agent") || target.closest(".sig")) && !dragEnded) openSession(id)
-    else if (!dragEnded && modal.current() !== null && modal.current() !== id && isRealId(id) && map && canOpen(map, id) && !target.closest(".handle, .addicon, .hid, .subs, .go, .refx, .follow, .tintdot, .clock, .openlink, textarea")) openSession(id, false)
+    else if (!dragEnded && modal.current() !== null && modal.current() !== id && isRealId(id) && map && !target.closest(".handle, .addicon, .hid, .subs, .go, .refx, .follow, .tintdot, .clock, .openlink, textarea")) {
+      if (map.nodes[id]?.agent && canOpen(map, id)) openSession(id, false)
+      else modal.close()
+    }
   })
   root.addEventListener("dblclick", (event) => {
     if (importer.isOpen() || (event.target as HTMLElement).closest("textarea, .handle, .addicon, .hid, .subs, .go, .icon, .refx, .follow, .tintdot, .clock, .openlink")) return
