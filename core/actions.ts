@@ -1,4 +1,4 @@
-import { childrenOf, findByAgentRef, folderOf, followMoves, isSelfOrDescendant, isSide, lighterSide, movedTo, orderAfter, sessionFollower, withoutSubtree, getNode, subtreeIds } from "./map"
+import { agentNodeId, childrenOf, findByAgentRef, folderOf, followMoves, isSelfOrDescendant, isSide, lighterSide, movedTo, orderAfter, sessionFollower, withoutSubtree, getNode, subtreeIds } from "./map"
 import { applyMapEvents } from "./events"
 import { chosenAgent } from "./issues"
 import { sessionMaterial, userReference, withoutReference } from "./references"
@@ -66,7 +66,9 @@ export const applyAction = (map: MindMap, action: Action, now?: number): Applied
       const node = getNode(map.nodes, action.id)
       if (!node) return fail(`node "${action.id}" does not exist`)
       if (node.title === action.title) return done(map, [])
-      return done(map, [{ type: "nodeChanged", id: action.id, changes: { title: action.title } }])
+      if (!node.agent || node.id !== agentNodeId(node.agent.ref)) return done(map, [{ type: "nodeChanged", id: action.id, changes: { title: action.title } }])
+      if (action.title.trim() === "") return fail(`the title of session "${node.title}" cannot be empty`)
+      return done(map, chosen(node), [{ type: "renameAgent", provider: node.agent.provider, agentRef: node.agent.ref, title: action.title }])
     }
     case "moveNode": {
       const node = getNode(map.nodes, action.id)

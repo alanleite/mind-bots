@@ -5,7 +5,7 @@ import { promptFiles, toolImages, userMessage } from "./opencode-files"
 import { catalogPage, cleanFolder, type Host, type Provider } from "./provider"
 import { commandPrefix, mcpList, skillList, skillPrompt, isRecent, locationGone, mentionsIn, missingLocation, parentsFirst, possibleCreators, projectFacts, projectGroup, sessionHint, sessionMentions, slimMessage, otherMentions, soleCreator, type SessionInfo } from "./opencode-sessions"
 import { absolutePath, fileCandidates, recognitionEvent, recognize, type Recognition } from "./references"
-import { adoptChildren, describeFixes, followed, unownedSessions, type SessionGroup, followsTitle, groupPlacement, nodeOfSession, placeSession, touched } from "./sessions"
+import { adoptChildren, describeFixes, followed, unownedSessions, type SessionGroup, groupPlacement, titleChanged, nodeOfSession, placeSession, touched } from "./sessions"
 import { parseSse } from "./sse"
 import { entryRef, modelList, type HarnessModelEntry, clearInbox, failure, forgetInbox, forgetStreams, formAnswer, fromMap, initialState, isMapInbox, loseStreams, mapOrigin, modelInUse, modelRef, register, storedTool, translate, unseenDelivery, type RawEvent } from "./translate"
 
@@ -330,9 +330,7 @@ export const createObserver = (config: ObserverConfig): Provider => {
       return
     }
     if (raw.type === "session.renamed") {
-      const node = nodeOfSession(host.map(), sessionId)
-      if (node && followsTitle(node, sessionId) && typeof raw.data?.title === "string" && raw.data.title !== "" && node.title !== raw.data.title)
-        await host.act({ type: "editTitle", id: node.id, title: raw.data.title })
+      if (typeof raw.data?.title === "string" && raw.data.title !== "") emit(titleChanged(host.map(), sessionId, raw.data.title))
       return
     }
     const ref = typeof sessionId === "string" ? sessionId : raw.data?.form?.sessionID
@@ -620,6 +618,9 @@ export const createObserver = (config: ObserverConfig): Provider => {
       const directory = folder ?? group
       if (!directory.startsWith("/")) throw new Error(`group "${group}" has no folder in OpenCode; the session cannot go to it`)
       await write("POST", `/api/session/${agent}/move`, { directory })
+    },
+    rename: async (agent, title) => {
+      await write("PATCH", `/api/session/${agent}`, { title })
     },
     locate: async (asked) => {
       const folder = cleanFolder(asked)

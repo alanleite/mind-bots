@@ -152,6 +152,7 @@ export type AgentEvent =
       selection?: ModelSelection
     }
   | { type: "agentModelChanged"; agentRef: string; model: string; reasoning?: string }
+  | { type: "agentTitleChanged"; agentRef: string; title: string }
   | { type: "agentStateChanged"; agentRef: string; state: AgentState }
   | { type: "agentActivity"; agentRef: string; activity: string; kind?: ActivityKind }
   | { type: "agentTool"; agentRef: string; tool: ToolCall }
@@ -193,6 +194,7 @@ export type Command =
   | { type: "importSession"; provider: string; ref: string; under: string }
   | { type: "importGroup"; provider: string; key: string; under: string }
   | { type: "regroupAgent"; provider: string; agentRef: string; group: string; folder?: string }
+  | { type: "renameAgent"; provider: string; agentRef: string; title: string }
   | { type: "runSchedule"; provider: string; agentRef: string; at: number; skill?: string; text?: string; selection?: ModelSelection }
 
 export type ToolState = "running" | "done" | "failed"

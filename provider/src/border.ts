@@ -45,6 +45,7 @@ const capabilities: Partial<Record<Command["type"], { method: keyof Provider; la
   importSession: { method: "adopt", label: "importing sessions" },
   importGroup: { method: "adopt", label: "importing groups" },
   regroupAgent: { method: "regroup", label: "moving the session to another group" },
+  renameAgent: { method: "rename", label: "renaming sessions" },
 }
 
 export const createBorder = (map: MindMap, providers: Record<string, Provider>, conversations: Conversations = {}, files?: FileStore, clock?: () => number): Border => {
@@ -239,6 +240,8 @@ export const createBorder = (map: MindMap, providers: Record<string, Provider>, 
         return provider.adopt!(host, { group: command.key, under: command.under })
       case "regroupAgent":
         return command.folder === undefined ? provider.regroup!(command.agentRef, command.group) : provider.regroup!(command.agentRef, command.group, command.folder)
+      case "renameAgent":
+        return provider.rename!(command.agentRef, command.title)
       case "runSchedule": {
         const refusal = command.selection && provider.models ? modelRefusal(await provider.models(), command.provider, command.selection.model, command.selection.reasoning) : undefined
         if (refusal) throw new Error(`the session's model choice is no longer valid: ${refusal.error}; choose another`)

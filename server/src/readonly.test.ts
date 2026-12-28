@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import type { MindMap } from "../../core/index"
-import { readOnlyRefusal, titleRefusal } from "./readonly"
+import { readOnlyRefusal } from "./readonly"
 
 const map: MindMap = {
   rootId: "root",
@@ -27,23 +27,15 @@ test("removing a node tied to a session is refused by the core in any mode, not 
   expect(readOnlyRefusal(map, { type: "removeNode", id: "agent:ses_1" })).toBeUndefined()
 })
 
-test("editing the title of a node tied to a session is refused; a common node's and a group's pass", () => {
-  expect(readOnlyRefusal(map, { type: "editTitle", id: "agent:ses_1" })).toContain("the title of a node created for a session comes from the harness")
+test("renaming the session of a node created for it is refused; a common node's and a group's titles pass", () => {
+  expect(readOnlyRefusal(map, { type: "editTitle", id: "agent:ses_1" })).toBe("read-only mode: renaming a session is not accepted, the harness does not receive commands")
   expect(readOnlyRefusal(map, { type: "editTitle", id: "free" })).toBeUndefined()
   expect(readOnlyRefusal(map, { type: "editTitle", id: "proj" })).toBeUndefined()
 })
 
-test("in control mode only the title of a session node is refused; commands and removal pass", () => {
-  expect(titleRefusal(map, { type: "editTitle", id: "agent:ses_1" })).toContain("the title of a node created for a session comes from the harness")
-  expect(titleRefusal(map, { type: "editTitle", id: "free" })).toBeUndefined()
-  for (const type of ["startAgent", "sendMessage", "answerRequest", "interruptAgent", "loadConversation", "removeNode"])
-    expect(titleRefusal(map, { type, id: "agent:ses_1" })).toBeUndefined()
-})
-
-test("a common node that received the session through moveAgent has a free title in both modes", () => {
+test("a common node that received the session through moveAgent has a free title", () => {
   const moved: MindMap = { ...map, nodes: { ...map.nodes, free: { ...map.nodes.free!, agent: { ...map.nodes["agent:ses_1"]!.agent!, ref: "ses_2" } } } }
   expect(readOnlyRefusal(moved, { type: "editTitle", id: "free" })).toBeUndefined()
-  expect(titleRefusal(moved, { type: "editTitle", id: "free" })).toBeUndefined()
   expect(readOnlyRefusal(moved, { type: "moveAgent", id: "agent:ses_1" })).toBeUndefined()
 })
 

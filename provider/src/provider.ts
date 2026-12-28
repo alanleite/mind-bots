@@ -175,6 +175,7 @@ export type Provider = {
   catalog?: (request: CatalogRequest) => Promise<CatalogPage>
   adopt?: (host: Host, adoption: Adoption) => Promise<void>
   regroup?: (agent: AgentRef, group: string, folder?: string) => Promise<void>
+  rename?: (agent: AgentRef, title: string) => Promise<void>
   groups?: () => Promise<{ key: string; title: string }[]>
   check?: (host: Host) => Promise<Check>
   close?: () => void
@@ -202,6 +203,7 @@ const capabilityNames: [string, (provider: Provider) => boolean][] = [
   ["skills", (provider) => provider.skills !== undefined && provider.runSkill !== undefined],
   ["mcp", (provider) => provider.mcps !== undefined],
   ["regroup", (provider) => provider.regroup !== undefined],
+  ["rename", (provider) => provider.rename !== undefined],
   ["folder", (provider) => provider.locate !== undefined],
   ["catalog", (provider) => provider.catalog !== undefined],
   ["import", (provider) => provider.adopt !== undefined],

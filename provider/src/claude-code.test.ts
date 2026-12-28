@@ -258,6 +258,32 @@ test("control through the map's own process: starts with model and level, asks p
   expect(await border.act({ type: "selectModel", id: "n1", model: "example-small-1", reasoning: "none" })).toMatchObject({ ok: false, code: "reasoning-unknown" })
 })
 
+test("renaming a session asks the Claude Code CLI itself (rename_session through a process the map opens); the title follows the transcript; a subagent and a session open elsewhere are refused", async () => {
+  const { provider, work, project, root, fakes } = await setup({ alive: (pid) => pid === 99 })
+  const border = createBorder(empty(), { [claudeCodeName]: provider })
+  await provider.observe!(border.host, { control: true })
+  await border.act({ type: "importSession", provider: claudeCodeName, ref: A })
+  const title = () => border.state().map.nodes[`agent:${A}`]!.title
+  const before = title()
+  const asking = border.act({ type: "editTitle", id: `agent:${A}`, title: "Renamed from the map" })
+  await until(() => fakes.some((fake) => fake.args.includes("--resume") && fake.written.length > 0))
+  const proc = fakes.find((fake) => fake.args.includes("--resume"))!
+  expect(proc.args).toEqual(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--resume", A])
+  expect(proc.cwd).toBe(work)
+  expect(proc.written).toEqual([{ type: "control_request", request_id: expect.any(String), request: { subtype: "rename_session", title: "Renamed from the map", source: "host", parent_agent_id: null } }])
+  expect(title()).toBe(before)
+  proc.push({ type: "control_response", response: { subtype: "success", request_id: proc.written[0]!.request_id } })
+  await until(() => proc.ended)
+  appendFileSync(join(project, `${A}.jsonl`), `${JSON.stringify({ type: "custom-title", customTitle: "Renamed from the map", sessionId: A })}\n`)
+  proc.finish()
+  expect(await asking).toMatchObject({ ok: true, errors: [] })
+  await until(() => title() === "Renamed from the map")
+  expect(await border.act({ type: "editTitle", id: `agent:${A}:${SUB}`, title: "x" })).toMatchObject({ errors: [expect.stringContaining("does not accept renames")] })
+  writeFileSync(join(root, "sessions", "99.json"), JSON.stringify({ pid: 99, sessionId: B, status: "busy", entrypoint: "cli" }))
+  await border.act({ type: "importSession", provider: claudeCodeName, ref: B })
+  expect(await border.act({ type: "editTitle", id: `agent:${B}`, title: "x" })).toMatchObject({ errors: [expect.stringContaining(`session ${B} is open in another Claude Code process (pid 99`)] })
+})
+
 test("folder in Claude Code: the group is the folder itself, checked on disk; starting runs the CLI in it; a missing folder or a file is refused; does not change a session's folder", async () => {
   const { provider, root, fakes } = await setup()
   const fresh = join(root, "fresh")

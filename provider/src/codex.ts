@@ -30,7 +30,7 @@ import {
 import type { ProviderEvent } from "./contract"
 import { projectFacts, projectGroup } from "./opencode-sessions"
 import { catalogPage, type CatalogItem, type Host, type ModelInfo, type Provider } from "./provider"
-import { adoptChildren, describeFixes, followed, followsTitle, groupPlacement, nodeOfSession, placeSession, touched, unownedSessions, type SessionHint } from "./sessions"
+import { adoptChildren, describeFixes, followed, groupPlacement, nodeOfSession, placeSession, titleChanged, touched, unownedSessions, type SessionHint } from "./sessions"
 
 export const codexName = "codex"
 
@@ -250,9 +250,10 @@ export const createCodexProvider = (config: CodexConfig): Provider => {
     }
   }
 
-  const titled = async (target: Host, ref: string, title: string) => {
-    const node = nodeOfSession(target.map(), ref)
-    if (node && followsTitle(node, ref) && node.title !== title) await target.act({ type: "editTitle", id: node.id, title })
+  const titled = (ref: string, title: string) => {
+    const known = threads.get(ref)
+    if (known) threads.set(ref, { ...known, name: title })
+    if (host) emit(titleChanged(host.map(), ref, title))
   }
 
   const catchUp = async (r: Rpc, ref: string) => {
@@ -347,7 +348,7 @@ export const createCodexProvider = (config: CodexConfig): Provider => {
     if (method === "thread/status/changed" && params.status?.type === "active") await subscribe(ref).catch((error) => log(`codex: follow ${ref}: ${String(error)}`))
     const result = translateNotification(codex, method, params, config.contextWindow)
     dispatch(result)
-    if (result.title !== undefined && host) await titled(host, ref, result.title)
+    if (result.title !== undefined) titled(ref, result.title)
     if (result.ended !== undefined) await unsubscribe(ref)
   }
 
@@ -475,6 +476,13 @@ export const createCodexProvider = (config: CodexConfig): Provider => {
         await writable(r, ref, "interruptions")
         const turn = await activeTurn(r, ref)
         if (turn) await r.call("turn/interrupt", { threadId: ref, turnId: turn })
+      })
+    },
+    rename: async (ref, title) => {
+      const r = await connection()
+      await queue(async () => {
+        await r.call("thread/name/set", { threadId: ref, name: title })
+        titled(ref, title)
       })
     },
     stop: async (ref) => {

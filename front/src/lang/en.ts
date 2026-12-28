@@ -209,6 +209,7 @@ export const en = {
   "main.menuCollapse": "Collapse",
   "main.menuColor": "Color",
   "main.menuEditTitle": "Edit title",
+  "main.renameUnsupported": "{harness} cannot rename sessions here: this node's title is the session's title in the harness.",
   "main.menuExpand": "Expand",
   "main.menuFocus": "Focus on this node",
   "main.menuIcon": "Icon",
