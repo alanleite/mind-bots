@@ -796,6 +796,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     const waiting = sending.has(session.id)
     const stopping = interrupting.has(session.id)
     const stop = !waiting && interruptOffered(session) && draft.value.trim() === "" && picker.ready(session.id).length === 0 && !picker.busy(session.id)
+    composer.classList.toggle("sending", waiting)
     send.dataset.mode = stop ? "stop" : "send"
     send.type = stop ? "button" : "submit"
     send.disabled = stop ? !online() || stopping : !online() || ended || waiting || selecting.has(session.id)
@@ -2058,6 +2059,15 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     if (id) deps.onClose(id, width())
   }
 
+  const restoreDraft = (id: string, text: string) => {
+    const typed = id === current ? draft.value : (drafts.get(id) ?? "")
+    const back = typed.trim() === "" ? text : `${text}\n${typed}`
+    drafts.set(id, back)
+    if (id === current) {
+      draft.value = back
+      grow()
+    }
+  }
   composer.addEventListener("submit", (event) => {
     event.preventDefault()
     const text = draft.value
@@ -2068,9 +2078,12 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     const node = current
     sending.set(node, text)
     justSent = node
+    draft.value = ""
+    drafts.delete(node)
     if (!dispatch({ type: "sendMessage", id: node, text, ...(attachments.length > 0 ? { attachments } : {}) })) {
       sending.delete(node)
       justSent = null
+      restoreDraft(node, text)
     }
     refresh()
   })
@@ -2274,11 +2287,8 @@ export const createSessionModal = (deps: Deps): SessionModal => {
       const text = sending.get(action.id)
       if (text === undefined || text !== action.text) return
       sending.delete(action.id)
-      if (ok) {
-        picker.clear(action.id, action.attachments ?? [])
-        if (action.id === current && draft.value === action.text) draft.value = ""
-        if (drafts.get(action.id) === action.text) drafts.delete(action.id)
-      }
+      if (ok) picker.clear(action.id, action.attachments ?? [])
+      else restoreDraft(action.id, text)
     } else if (action.type === "loadConversation") {
       loads.delete(action.id)
       if (action.id === current) keepScroll = false
@@ -2363,7 +2373,11 @@ export const createSessionModal = (deps: Deps): SessionModal => {
       refresh()
       return true
     }
-    if (action.type === "sendMessage") sending.delete(action.id)
+    if (action.type === "sendMessage") {
+      const text = sending.get(action.id)
+      sending.delete(action.id)
+      if (text !== undefined) restoreDraft(action.id, text)
+    }
     if (action.type === "sendMessage" && justSent === action.id) justSent = null
     if (action.type === "interruptAgent") interrupting.delete(action.id)
     const plain = error.replace(/^(Recusado pelo servidor|Refused by the server): /, "")

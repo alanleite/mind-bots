@@ -616,6 +616,7 @@
   .s-send svg { width: 16px; height: 16px; }
   .s-send.busy svg { animation: s-spin 1s linear infinite; }
   .s-send.stop { background: var(--ink); color: var(--surface) !important; }
+  .s-composer.sending .s-files { display: none; }
   .s-send.stop.armed { background: var(--fail-strong); color: var(--on-solid) !important; }
   @keyframes s-spin { to { transform: rotate(360deg); } }
   .s-primary:disabled, .s-send:disabled, .s-secondary:disabled { opacity: .4; cursor: default; }
