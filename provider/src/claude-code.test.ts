@@ -742,3 +742,34 @@ test("a message replayed while an interrupt is in flight is not counted twice: a
   run.push({ type: "result", subtype: "success", is_error: false })
   await until(() => run.ended)
 })
+
+test("a subagent's state follows the task notification of its owner, even before its metadata says finished: failed shows failed, a resumed subagent works again, and the notification is a note on the owner", async () => {
+  const live = new Set([78])
+  const { provider, project, root } = await setup({ alive: (pid) => live.has(pid) })
+  const meta = join(project, A, "subagents", `agent-${SUB}.meta.json`)
+  writeFileSync(meta, JSON.stringify({ description: "Name the largest planet" }))
+  writeFileSync(join(root, "sessions", "78.json"), JSON.stringify({ pid: 78, sessionId: A, status: "busy", entrypoint: "cli" }))
+  const border = createBorder(empty(), { [claudeCodeName]: provider })
+  await provider.observe!(border.host, { control: true })
+  await border.act({ type: "importSession", provider: claudeCodeName, ref: A })
+  const sub = () => border.state().map.nodes[`agent:${A}:${SUB}`]!.agent!.state
+  await until(() => sub() === "done")
+  const notice = (status: string, second: number) =>
+    `${JSON.stringify({
+      type: "user",
+      uuid: `n-${status}`,
+      timestamp: `2026-03-25T09:01:${second}.000Z`,
+      promptSource: "system",
+      turnOrigin: "task_notification",
+      origin: { kind: "task-notification" },
+      message: { role: "user", content: `<task-notification>\n<task-id>${SUB}</task-id>\n<status>${status}</status>\n<summary>Agent "Name the largest planet" ${status === "failed" ? "failed" : "finished"}</summary>\n<usage><tool_uses>2</tool_uses><duration_ms>4000</duration_ms></usage>\n</task-notification>` },
+    })}\n`
+  appendFileSync(join(project, `${A}.jsonl`), notice("failed", 30))
+  await until(() => sub() === "failed")
+  expect(border.conversation(`agent:${A}`).at(-1)).toEqual({ from: "system", text: 'Subagent "Name the largest planet" failed · 2 tools · 4s', harnessId: "n-failed" })
+  expect(border.conversation(`agent:${A}`).some((message) => message.from === "user" && message.text.includes("task-notification"))).toBe(false)
+  appendFileSync(join(project, A, "subagents", `agent-${SUB}.jsonl`), `${JSON.stringify({ type: "user", isSidechain: true, timestamp: "2026-03-25T09:01:40.000Z", message: { role: "user", content: "try again" } })}\n`)
+  await until(() => sub() === "working")
+  appendFileSync(join(project, `${A}.jsonl`), notice("completed", 50))
+  await until(() => sub() === "done")
+})

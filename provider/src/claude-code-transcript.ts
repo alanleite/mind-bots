@@ -18,6 +18,7 @@ export type SessionSummary = {
   reasoning?: string
   mode?: string
   tokens?: number
+  ends?: Record<string, TaskEnd>
 }
 
 export type PendingTool = { name: string; kind: ActivityKind; input: Record<string, any> }
@@ -114,23 +115,119 @@ const joined = (content: unknown) =>
     .map((block) => block.text as string)
     .join("\n")
 
-export const userText = (line: Line): string | undefined => {
-  if (line.type === "attachment") {
-    if (line.attachment?.type !== "queued_command") return undefined
-    const text = joined(line.attachment.prompt)
-    return text.trim() === "" ? undefined : text
-  }
-  if (!plainUser(line)) return undefined
-  const text = joined(line.message?.content)
-  return text.trim() === "" || interruption.test(text.trim()) ? undefined : text
+export type TaskEnd = { id: string; status: string; at: number }
+
+export type Entry = { from: "user"; text: string; command?: true } | { from: "system"; text: string; task?: TaskEnd }
+
+const entities: Record<string, string> = { "&lt;": "<", "&gt;": ">", "&amp;": "&", "&quot;": '"', "&apos;": "'", "&#39;": "'" }
+
+const unescaped = (text: string) => text.replace(/&(?:lt|gt|amp|quot|apos|#39);/g, (match) => entities[match]!)
+
+const field = (text: string, tag: string): string | undefined => {
+  const found = new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(text)
+  return found ? unescaped(found[1]!).trim() : undefined
 }
 
-const plainUser = (line: Line) =>
-  line.type === "user" &&
-  line.isMeta !== true &&
-  line.turnOrigin !== "task_notification" &&
-  line.promptSource !== "system" &&
-  !blocks(line.message?.content).some((block) => block.type === "tool_result")
+const wrapped = (tags: string[]) => new RegExp(`^\\s*(?:<(${tags.join("|")})>[\\s\\S]*?</\\1>\\s*)+$`)
+
+const notification = wrapped(["task-notification"])
+const noise = wrapped(["system-reminder", "local-command-caveat", "user-prompt-submit-hook"])
+const slashCommand = wrapped(["command-name", "command-message", "command-args"])
+const localOutput = wrapped(["local-command-stdout", "local-command-stderr"])
+const shellInput = wrapped(["bash-input"])
+const shellOutput = wrapped(["bash-stdout", "bash-stderr"])
+
+const noteLimit = 300
+
+const clip = (text: string, limit: number) => (text.length > limit ? `${text.slice(0, limit - 1)}…` : text)
+
+const plainOutput = (text: string) => clip(text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").trim(), noteLimit)
+
+const clock = (ms: number) => {
+  const seconds = Math.round(ms / 1000)
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  const [big, small, unit] = minutes < 60 ? [minutes, seconds % 60, "s"] : [Math.floor(minutes / 60), minutes % 60, "m"]
+  return `${big}${unit === "s" ? "m" : "h"}${small > 0 ? ` ${small}${unit}` : ""}`
+}
+
+const endings: Record<string, string> = { completed: "finished", failed: "failed", killed: "was stopped" }
+
+const count = (text: string, tag: string) => {
+  const raw = field(text, tag)
+  const value = raw === undefined || raw === "" ? Number.NaN : Number(raw)
+  return Number.isFinite(value) && value >= 0 ? value : undefined
+}
+
+export const taskNote = (text: string, at = Number.NaN): { text: string; task?: TaskEnd } => {
+  const status = field(text, "status") ?? ""
+  const summary = (field(text, "summary") ?? "").replace(/\s+/g, " ").trim()
+  const agent = /^Agent "(.+?)"(?= |$)/.exec(summary)
+  const ending = endings[status] ?? (status !== "" ? status : "finished")
+  const head = agent ? `Subagent "${agent[1]}" ${ending}` : summary !== "" ? clip(summary, 160) : `Background task ${ending}`
+  const tools = count(text, "tool_uses")
+  const took = count(text, "duration_ms")
+  const id = field(text, "task-id")
+  return {
+    text: [head, ...(tools !== undefined ? [`${tools} ${tools === 1 ? "tool" : "tools"}`] : []), ...(took !== undefined ? [clock(took)] : [])].join(" · "),
+    ...(agent && id ? { task: { id, status, at } } : {}),
+  }
+}
+
+const notified = (text: string, at: number): Entry => ({ from: "system", ...taskNote(text, at) })
+
+const commandText = (text: string) => {
+  const name = field(text, "command-name") ?? ""
+  const args = field(text, "command-args") ?? ""
+  return `${name.startsWith("/") ? name : `/${name}`}${args !== "" ? ` ${args}` : ""}`
+}
+
+const textEntry = (content: unknown): Entry | undefined => {
+  const text = blocks(content)
+    .filter((block) => block.type === "text" && typeof block.text === "string" && !noise.test(block.text))
+    .map((block) => block.text as string)
+    .join("\n")
+  if (text.trim() === "") return undefined
+  if (slashCommand.test(text) && field(text, "command-name")) return { from: "user", text: commandText(text), command: true }
+  if (shellInput.test(text)) return { from: "user", text: `!${field(text, "bash-input") ?? ""}`, command: true }
+  if (localOutput.test(text) || shellOutput.test(text)) {
+    const output = [field(text, "local-command-stdout"), field(text, "local-command-stderr"), field(text, "bash-stdout"), field(text, "bash-stderr")].filter((part) => part !== undefined && part !== "").join("\n")
+    const shown = plainOutput(output)
+    return shown === "" ? undefined : { from: "system", text: shown }
+  }
+  return { from: "user", text }
+}
+
+const fromTask = (line: Line, text: string) => line.turnOrigin === "task_notification" || line.origin?.kind === "task-notification" || notification.test(text)
+
+export const entryOf = (line: Line): Entry | undefined => {
+  if (line.type === "system" && line.subtype === "compact_boundary")
+    return { from: "system", text: line.compactMetadata?.trigger === "auto" ? "The conversation was compacted automatically." : "The conversation was compacted." }
+  if (line.type === "attachment") {
+    const attachment = line.attachment
+    if (attachment?.type !== "queued_command") return undefined
+    const text = joined(attachment.prompt)
+    if (attachment.commandMode === "task-notification" || fromTask(attachment, text)) return notified(text, timeOf(attachment.timestamp !== undefined ? attachment : line))
+    return textEntry(attachment.prompt)
+  }
+  if (line.type !== "user" || line.isMeta === true || line.isCompactSummary === true || line.isVisibleInTranscriptOnly === true) return undefined
+  if (blocks(line.message?.content).some((block) => block.type === "tool_result")) return undefined
+  const text = joined(line.message?.content)
+  if (fromTask(line, text)) return notified(text, timeOf(line))
+  if (line.promptSource === "system" || interruption.test(text.trim())) return undefined
+  return textEntry(line.message?.content)
+}
+
+export const userText = (line: Line): string | undefined => {
+  const entry = entryOf(line)
+  return entry?.from === "user" ? entry.text : undefined
+}
+
+const plainUser = (line: Line) => {
+  if (line.type !== "user" || line.isMeta === true || line.isCompactSummary === true || line.isVisibleInTranscriptOnly === true || line.promptSource === "system") return false
+  if (blocks(line.message?.content).some((block) => block.type === "tool_result")) return false
+  return !fromTask(line, joined(line.message?.content))
+}
 
 const claudeImages = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"])
 
@@ -175,6 +272,13 @@ export const userMessage = (line: Line, local: LocalFiles = noFiles): { text: st
 const userId = (line: Line): string | undefined =>
   line.type === "attachment" ? (typeof line.attachment?.source_uuid === "string" ? line.attachment.source_uuid : undefined) : typeof line.uuid === "string" ? line.uuid : undefined
 
+const systemEntry = (line: Line): { text: string; harnessId?: string } | undefined => {
+  const entry = entryOf(line)
+  if (entry?.from !== "system") return undefined
+  const id = userId(line) ?? (typeof line.uuid === "string" ? line.uuid : undefined)
+  return { text: entry.text, ...(id !== undefined ? { harnessId: id } : {}) }
+}
+
 const tokensOf = (usage: Line | undefined) =>
   usage ? (usage.input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.output_tokens ?? 0) : undefined
 
@@ -201,7 +305,14 @@ export const summarize = (head: Line[], tail: Line[]): SessionSummary => {
   }
   const custom = last((line) => (line.type === "custom-title" && typeof line.customTitle === "string" && line.customTitle.trim() !== "" ? line.customTitle.trim() : undefined))
   const ai = last((line) => (line.type === "ai-title" && typeof line.aiTitle === "string" && line.aiTitle.trim() !== "" ? line.aiTitle.trim() : undefined))
-  const prompt = first((line) => userText(line))
+  const prompt = first((line) => {
+    const entry = entryOf(line)
+    return entry?.from === "user" && !entry.command ? entry.text : undefined
+  })
+  const ends = Object.fromEntries(all.flatMap((line) => {
+    const entry = line.type === "user" || line.type === "attachment" ? entryOf(line) : undefined
+    return entry?.from === "system" && entry.task ? [[entry.task.id, entry.task] as const] : []
+  }))
   const assistant = last((line) => (line.type === "assistant" && typeof line.message?.model === "string" && line.message.model !== "<synthetic>" ? line : undefined))
   const created = first((line) => (Number.isNaN(timeOf(line)) ? undefined : timeOf(line)))
   const updated = last((line) => (Number.isNaN(timeOf(line)) ? undefined : timeOf(line)))
@@ -219,6 +330,7 @@ export const summarize = (head: Line[], tail: Line[]): SessionSummary => {
     ...(assistant && typeof assistant.effort === "string" ? { reasoning: assistant.effort as string } : {}),
     ...(mode !== undefined ? { mode } : {}),
     ...(assistant && tokensOf(assistant.message.usage) !== undefined ? { tokens: tokensOf(assistant.message.usage) } : {}),
+    ...(Object.keys(ends).length > 0 ? { ends } : {}),
   }
 }
 
@@ -314,6 +426,11 @@ export const translateLines = (state: TailState, ref: string, lines: Line[], win
       events.push({ type: "userSaid", agentRef: ref, text: said.text, ...(said.files.length > 0 ? { files: said.files } : {}), ...(id !== undefined ? { harnessId: id } : {}) })
       continue
     }
+    const note = systemEntry(line)
+    if (note !== undefined) {
+      events.push({ type: "agentNote", agentRef: ref, text: note.text, ...(note.harnessId !== undefined ? { harnessId: note.harnessId } : {}) })
+      continue
+    }
     if (line.type === "user" && joined(line.message?.content).trim().match(interruption)) {
       ended = true
       events.push({ type: "agentNote", agentRef: ref, text: interruptedNote, ...(typeof line.uuid === "string" ? { harnessId: line.uuid } : {}) })
@@ -375,6 +492,11 @@ export const historyOf = (lines: Line[], local: LocalFiles = noFiles): HarnessMe
       if (id !== undefined && users.has(id)) continue
       if (id !== undefined) users.add(id)
       messages.push({ from: "user", text: said.text, ...(said.files.length > 0 ? { files: said.files } : {}), ...(id !== undefined ? { harnessId: id } : {}) })
+      continue
+    }
+    const note = systemEntry(line)
+    if (note !== undefined) {
+      messages.push({ from: "system", text: note.text, ...(note.harnessId !== undefined ? { harnessId: note.harnessId } : {}) })
       continue
     }
     if (line.type === "user") {

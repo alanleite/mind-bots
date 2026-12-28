@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { join } from "node:path"
 import {
   claudeModels,
+  entryOf,
   grantArgs,
   grantsOf,
   historyOf,
@@ -18,6 +19,7 @@ import {
   sessionPermissions,
   splitRef,
   stopEvents,
+  taskNote,
   subagentRef,
   summarize,
   translateLines,
@@ -297,4 +299,61 @@ test("stopping the server: a note on each open request (on the owner when the as
     { type: "agentStateChanged", agentRef: "s1:a2", state: "idle" },
   ])
   expect(stopEvents("s1", {}, false, [], () => true)).toEqual([{ type: "agentStateChanged", agentRef: "s1", state: "idle" }])
+})
+
+test("CLI-injected turns: a task notification becomes a short note, live and in the history, and never a user message", async () => {
+  const transcript = await lines("injected.jsonl")
+  const history = historyOf(transcript)
+  expect(history.filter((message) => message.from === "system").map((message) => message.text)).toEqual([
+    "Set model to opus (example-large-1)",
+    "M src/viability.tsx\n?? notes.md",
+    'Background command "Render the preview thumbnails" failed with exit code 144',
+    'Subagent "R2 rewrite Viability tab" finished · 10 tools · 7m 9s',
+    'Subagent "Lint the repo" was stopped · 1 tool · 1m',
+    'Monitor "wait for the download" stream ended',
+    'Background command "while pgrep -f "sync" >/dev/null; do sleep 5; done" completed (exit code 0)',
+    "The conversation was compacted automatically.",
+    "The turn was interrupted.",
+  ])
+  expect(history.find((message) => message.text.startsWith("Background command \"Render"))!.harnessId).toBe("00000000-0000-4000-8000-0000000002a1")
+  const live = translateLines(initialTail(), "s1", transcript, 1_000_000)
+  const notes = live.events.flatMap((event) => (event.type === "agentNote" ? [{ text: event.text, harnessId: event.harnessId }] : []))
+  expect(notes).toEqual(history.flatMap((message) => (message.from === "system" ? [{ text: message.text, harnessId: message.harnessId }] : [])))
+  const said = live.events.flatMap((event) => (event.type === "userSaid" ? [event.text] : []))
+  expect(said).toEqual(history.flatMap((message) => (message.from === "user" ? [message.text] : [])))
+  expect(said.filter((text) => /<(task-notification|system-reminder|command-name|local-command|bash-)/.test(text))).toEqual([history.find((message) => message.text.startsWith("Rewrite"))!.text])
+})
+
+test("CLI-injected turns: real user text stays, angle brackets included; commands keep what was typed; reminders, caveats, meta lines and the compact summary stay out", async () => {
+  const history = historyOf(await lines("injected.jsonl"))
+  expect(history.filter((message) => message.from === "user").map((message) => message.text)).toEqual([
+    "/model opus",
+    "Rewrite the viability tab and keep <Tabs> as the wrapper; the <task-notification> parser lives in notify.ts",
+    "!git status --short",
+    "also check the empty state",
+  ])
+  expect(history.some((message) => /Caveat|being continued|Plan mode|\[Image|Compacted while idle|recaps/.test(message.text))).toBe(false)
+  expect(entryOf({ type: "user", message: { role: "user", content: "see <task-notification>\n<status>completed</status>\n</task-notification> above, why is it raw?" } })).toEqual({
+    from: "user",
+    text: "see <task-notification>\n<status>completed</status>\n</task-notification> above, why is it raw?",
+  })
+  expect(entryOf({ type: "user", message: { role: "user", content: "<b>bold</b> is not a wrapper" } })).toEqual({ from: "user", text: "<b>bold</b> is not a wrapper" })
+})
+
+test("CLI-injected turns: the session title skips commands and notes, and the summary keeps how each subagent task ended", async () => {
+  const summary = summarize(await lines("injected.jsonl"), [])
+  expect(summary.title).toStartWith("Rewrite the viability tab")
+  expect(summary.ends).toEqual({
+    a0000000000000c01: { id: "a0000000000000c01", status: "completed", at: Date.parse("2026-12-20T10:00:11.000Z") },
+    a0000000000000c02: { id: "a0000000000000c02", status: "killed", at: Date.parse("2026-12-20T10:00:13.000Z") },
+  })
+})
+
+test("task notification note: failed and unknown endings, no summary, no usage", () => {
+  expect(taskNote('<task-notification><task-id>a1</task-id><status>failed</status><summary>Agent "Fix it" failed: boom "x"</summary><usage><tool_uses>0</tool_uses><duration_ms>3600000</duration_ms></usage></task-notification>')).toEqual({
+    text: 'Subagent "Fix it" failed · 0 tools · 1h',
+    task: { id: "a1", status: "failed", at: Number.NaN },
+  })
+  expect(taskNote("<task-notification><task-id>b1</task-id><status>killed</status></task-notification>")).toEqual({ text: "Background task was stopped" })
+  expect(taskNote("<task-notification></task-notification>")).toEqual({ text: "Background task finished" })
 })

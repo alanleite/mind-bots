@@ -289,19 +289,28 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
     return running && !runs.has(splitRef(ref).session) && !renaming.has(splitRef(ref).session) ? running : undefined
   }
 
+  const endOf = (entry: Entry): AgentState | undefined => {
+    const agent = splitRef(entry.ref).agent
+    if (entry.parent === undefined || agent === undefined) return undefined
+    const end = [entries.get(entry.parent), ...childrenOf(entry.parent)].map((owner) => owner?.summary.ends?.[agent]).find((found) => found !== undefined)
+    if (!end || (entry.summary.updated !== undefined && !Number.isNaN(end.at) && entry.summary.updated > end.at)) return undefined
+    return end.status === "failed" ? "failed" : "done"
+  }
+
   const isRunning = (entry: Entry): boolean => {
     if (entry.parent !== undefined) {
       const run = runs.get(entry.parent)
-      if (run) return openFor(run.stream, entry.ref) || (entry.finished !== true && (run.busy || run.stream.background > 0))
+      const over = entry.finished === true || endOf(entry) !== undefined
+      if (run) return openFor(run.stream, entry.ref) || (!over && (run.busy || run.stream.background > 0))
       const parent = entries.get(entry.parent)
-      return entry.finished !== true && parent !== undefined && isRunning(parent)
+      return !over && parent !== undefined && isRunning(parent)
     }
     const run = runs.get(entry.ref)
     if (run) return run.busy
     return !renaming.has(entry.ref) && registry.get(entry.ref)?.status === "busy"
   }
 
-  const stateOf = (entry: Entry): AgentState => (isRunning(entry) ? "working" : entry.parent !== undefined && entry.finished === true ? "done" : "idle")
+  const stateOf = (entry: Entry): AgentState => (isRunning(entry) ? "working" : (endOf(entry) ?? (entry.parent !== undefined && entry.finished === true ? "done" : "idle")))
 
   const follow = (entry: Entry, fromStart = false) => {
     if (tails.has(entry.ref)) return
@@ -440,6 +449,7 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
       if (tails.get(ref)!.path !== path) tails.set(ref, { ...tails.get(ref)!, path })
       await readTail(ref)
       if (entry.parent !== undefined) setState(ref, stateOf(entry))
+      else if (entry.summary.ends !== undefined) syncSubagents(ref)
       return
     }
     if (entry.parent !== undefined && !entries.has(entry.parent)) await refresh(entry.parent, join(projects, parts[0]!, `${entry.parent}.jsonl`))
