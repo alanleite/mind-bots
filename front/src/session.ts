@@ -4,7 +4,7 @@ import { creatorRef } from "./filters"
 import { viaLabel } from "./catalog"
 import { t } from "./i18n"
 
-export type Pending = { id: string; kind: RequestKind; text: string; always?: true; node?: string; from?: string }
+export type Pending = { id: string; kind: RequestKind; text: string; note?: string; always?: true; node?: string; from?: string }
 
 export type Subagent = { id: string; title: string; state: AgentState; mood: Mood; activity?: string }
 
@@ -47,8 +47,11 @@ export const sessionOf = (map: MindMap, conversations: Conversations, id: string
   const messages = (conversations[id] ?? []).filter((message) => message.from !== "system" || !loadFailure.test(message.text))
   const agent = node.agent
   const parentNode = node.parent === null ? undefined : map.nodes[node.parent]
-  const askedIn = (list: Message[], requestId: string): string => [...list].reverse().find((message) => message.request?.id === requestId)?.text ?? ""
-  const asked = (requestId: string): string => askedIn(messages, requestId)
+  const askedIn = (list: Message[], requestId: string): { text: string; note?: string } => {
+    const found = [...list].reverse().find((message) => message.request?.id === requestId)
+    return { text: found?.text ?? "", ...(found?.note ? { note: found.note } : {}) }
+  }
+  const asked = (requestId: string) => askedIn(messages, requestId)
   const owned = agent ? Object.values(map.nodes).filter((other) => other.id !== id && other.agent?.owner === agent.ref && (other.agent.pending?.length ?? 0) > 0) : []
   const startProblem = agent ? undefined : node.title.trim() === "" ? t("session.startProblem") : undefined
   return {
@@ -59,8 +62,8 @@ export const sessionOf = (map: MindMap, conversations: Conversations, id: string
     ...(agent && node.schedule ? { schedule: node.schedule } : {}),
     parent: parentNode?.agent ? { id: parentNode.id, title: parentNode.title } : null,
     pending: [
-      ...(agent?.pending ?? []).map((request) => ({ id: request.id, kind: request.kind, text: asked(request.id), ...(request.always ? { always: true as const } : {}) })),
-      ...owned.flatMap((other) => (other.agent!.pending ?? []).map((request) => ({ id: request.id, kind: request.kind, text: askedIn(conversations[other.id] ?? [], request.id), ...(request.always ? { always: true as const } : {}), node: other.id, from: other.title }))),
+      ...(agent?.pending ?? []).map((request) => ({ id: request.id, kind: request.kind, ...asked(request.id), ...(request.always ? { always: true as const } : {}) })),
+      ...owned.flatMap((other) => (other.agent!.pending ?? []).map((request) => ({ id: request.id, kind: request.kind, ...askedIn(conversations[other.id] ?? [], request.id), ...(request.always ? { always: true as const } : {}), node: other.id, from: other.title }))),
     ],
     messages,
     tasks: agent?.tasks ?? [],
@@ -117,6 +120,7 @@ export const whoLabel = (message: Message): string =>
       : t("session.whoSystem")
 
 export const shownText = (message: Message, messages: Message[]): string => {
+  if (message.request && message.note) return `${message.text}\n\n${message.note}`
   if (!message.answerTo) return message.text
   const asked = messages.find((other) => other.request?.id === message.answerTo)
   if (asked?.request?.kind !== "permission") return message.text

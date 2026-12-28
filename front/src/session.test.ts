@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import type { Agent, MindMap } from "./core"
+import type { Agent, Message, MindMap } from "./core"
 import { activityLine, busyElsewhere, activityText, canOpen, roleLabel, trackedUnder, contextLabel, sessionOf, shownText, startDefaults, systemNote, whoLabel } from "./session"
 
 const agent = (over: Partial<Agent> = {}): Agent => ({
@@ -204,4 +204,10 @@ test("a subagent's open request also shows on the owner session, answerable on t
   const said = { helper: [{ from: "agent" as const, text: "Bash: python3 -c 1", request: { id: "p9", kind: "permission" as const } }] }
   expect(sessionOf(owned, said, "orq")!.pending).toEqual([{ id: "p9", kind: "permission", text: "Bash: python3 -c 1", node: "helper", from: "Check edge config" }])
   expect(sessionOf(owned, said, "helper")!.pending).toEqual([{ id: "p9", kind: "permission", text: "Bash: python3 -c 1" }])
+})
+
+test("a request message shows the model's description after what will run; the pending request carries both apart", () => {
+  const asked: Message = { from: "agent", text: "Bash: touch a\n\n— not a note", request: { id: "r1", kind: "permission" }, note: "Create a" }
+  expect(shownText(asked, [asked])).toBe("Bash: touch a\n\n— not a note\n\nCreate a")
+  expect(shownText({ from: "agent", text: "Bash: ls", request: { id: "r2", kind: "permission" } }, [])).toBe("Bash: ls")
 })

@@ -1032,6 +1032,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     card.append(
       el("div", "s-ask-kind", request.from !== undefined ? t(request.kind === "permission" ? "modal.askPermissionFrom" : "modal.askQuestionFrom", { name: request.from }) : request.kind === "permission" ? t("modal.askPermission") : t("modal.askQuestion")),
       el("div", `s-ask-text${unknown ? " missing" : ""}`, unknown ? t("modal.requestMissing") : request.text),
+      ...(unknown || request.note === undefined ? [] : [el("div", "s-ask-note", request.note)]),
     )
     const answer = (value: string) => {
       if (!current || value.trim() === "" || (lastSession?.agent !== undefined && !can(lastSession.agent.provider, "answerRequest"))) return
@@ -1577,14 +1578,14 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     grow()
   }
 
-  const inUse = (now: Choice | null): string[] => {
+  const inUse = (): string[] => {
     const nodes = Object.values(deps.map()?.nodes ?? {})
     const own = current ? deps.map()?.nodes[current]?.agent?.model : undefined
-    return [...(own ? [own] : []), ...nodes.flatMap((node) => (node.agent ? [node.agent.model] : [])), ...(now ? [now.model] : [])]
+    return [...(own ? [own] : []), ...nodes.flatMap((node) => (node.agent ? [node.agent.model] : []))]
   }
   const modelItems = (list: () => ModelInfo[] | null, choice: () => Choice | null) => (search: string): { items: MenuItem[]; note: string } => {
     const now = choice()
-    const found = orderModels(filterModels(list() ?? [], search), inUse(now))
+    const found = orderModels(filterModels(list() ?? [], search), inUse())
     const marked = found.findIndex((entry) => entry.model.ref === now?.model)
     return {
       items: found.slice(0, shownModels).map((entry, index) => ({
