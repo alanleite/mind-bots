@@ -250,6 +250,10 @@ export const createBorder = (map: MindMap, providers: Record<string, Provider>, 
       }
       case "loadConversation": {
         const history = await provider.load!(command.agentRef, command.limit)
+        if (!history) {
+          const node = findByAgentRef(state.map, command.agentRef)
+          return deliver({ type: "agentHistory", agentRef: command.agentRef, messages: node ? conversationOf(state, node.id) : newer, more: false })
+        }
         const loaded: Message[] = history.messages.map((message: HarnessMessage) => withAttachments(message))
         const asked = new Set(loaded.flatMap((message) => (message.request ? [message.request.id] : [])))
         const known = new Set(loaded.flatMap((message) => (message.harnessId ? [message.harnessId] : [])))

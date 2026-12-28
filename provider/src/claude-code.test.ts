@@ -258,6 +258,35 @@ test("control through the map's own process: starts with model and level, asks p
   expect(await border.act({ type: "selectModel", id: "n1", model: "example-small-1", reasoning: "none" })).toMatchObject({ ok: false, code: "reasoning-unknown" })
 })
 
+test("loading a session the map started before Claude Code writes its transcript keeps what the map has, without an error; once the transcript exists, loading reads it; an unknown session is still refused", async () => {
+  const { provider, work, project, fakes } = await setup()
+  const border = createBorder(empty(), { [claudeCodeName]: provider })
+  await provider.observe!(border.host, { control: true })
+  await border.act({ type: "createNode", id: "n1", parent: "root", title: "say hi" })
+  expect(await border.act({ type: "startAgent", id: "n1", role: "orchestrator", provider: claudeCodeName, model: "example-small-1", group: work })).toMatchObject({ ok: true, errors: [] })
+  const ref = border.state().map.nodes.n1!.agent!.ref
+  const conversation: unknown[] = []
+  border.subscribeConversation((events) => conversation.push(...events))
+  expect(await border.act({ type: "loadConversation", id: "n1" })).toMatchObject({ ok: true, errors: [] })
+  expect(border.conversation("n1")).toEqual([{ from: "user", text: "say hi" }])
+  expect(conversation).toEqual([{ type: "conversationLoaded", id: "n1", messages: [{ from: "user", text: "say hi" }], more: false }])
+
+  appendFileSync(join(project, `${ref}.jsonl`), [
+    JSON.stringify({ type: "user", uuid: "u-1", cwd: work, entrypoint: "sdk-cli", promptSource: "sdk", message: { role: "user", content: "say hi" } }),
+    JSON.stringify({ type: "assistant", cwd: work, message: { id: "m-1", model: "example-small-1", content: [{ type: "text", text: "hi" }], stop_reason: "end_turn" } }),
+    "",
+  ].join("\n"))
+  await until(() => border.conversation("n1").at(-1)?.text === "hi")
+  fakes.find((fake) => fake.args.includes("--session-id"))!.push({ type: "result", subtype: "success", is_error: false })
+  await until(() => border.state().map.nodes.n1!.agent!.state === "idle")
+  expect(await border.act({ type: "loadConversation", id: "n1" })).toMatchObject({ ok: true, errors: [] })
+  expect(border.conversation("n1")).toEqual([
+    { from: "user", text: "say hi", harnessId: "u-1" },
+    { from: "agent", text: "hi" },
+  ])
+  await expect(provider.load!("00000000-0000-4000-9000-000000000099", 50)).rejects.toThrow("session not found in Claude Code")
+})
+
 test("renaming a session asks the Claude Code CLI itself (rename_session through a process the map opens); the title follows the transcript; a subagent and a session open elsewhere are refused", async () => {
   const { provider, work, project, root, fakes } = await setup({ alive: (pid) => pid === 99 })
   const border = createBorder(empty(), { [claudeCodeName]: provider })

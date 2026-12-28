@@ -169,7 +169,7 @@ export type Provider = {
   mcps?: (agent: AgentRef) => Promise<McpServer[]>
   reply?: (agent: AgentRef, requestId: string, kind: RequestKind, answer: string) => Promise<void>
   interrupt?: (agent: AgentRef) => Promise<void>
-  load?: (agent: AgentRef, limit: number) => Promise<{ messages: HarnessMessage[]; more: boolean }>
+  load?: (agent: AgentRef, limit: number) => Promise<{ messages: HarnessMessage[]; more: boolean } | undefined>
   stop?: (agent: AgentRef) => Promise<void>
   observe?: (host: Host, options: { control: boolean; importDays?: number; resynced?: () => void }) => Promise<Imported>
   catalog?: (request: CatalogRequest) => Promise<CatalogPage>

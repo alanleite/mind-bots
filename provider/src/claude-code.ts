@@ -605,9 +605,9 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
     load: async (ref, limit) => {
       await scan()
       const entry = entries.get(ref) ?? (await scan(true), entries.get(ref))
-      const path = entry?.path ?? tails.get(ref)?.path
-      if (!path) throw new Error(`session not found in Claude Code: ${ref}`)
-      const all = historyOf(parseLines(await readText(path, 0)))
+      if (!entry && (tails.has(ref) || runs.has(ref))) return undefined
+      if (!entry) throw new Error(`session not found in Claude Code: ${ref}`)
+      const all = historyOf(parseLines(await readText(entry.path, 0)))
       const requests = runs.get(ref)?.stream.requests ?? {}
       const asked: HarnessMessage[] = Object.entries(requests).map(([id, request]) => ({
         from: "agent",

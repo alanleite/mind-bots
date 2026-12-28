@@ -138,7 +138,7 @@ test("a run message emits the command call running and then done with descriptio
   expect(calls.map((call) => call.state)).toEqual(["running", "done"])
   expect(calls[0]!.id).toBe(calls[1]!.id)
   expect(calls[1]).toMatchObject({ kind: "command", summary: "curl -s http://localhost:4571/health", description: "Check the service health", output: '{"status":"ok"}', exit: 0 })
-  const history = (await provider.load(root, 50)).messages.filter((message) => message.from === "tool")
+  const history = (await provider.load(root, 50))!.messages.filter((message) => message.from === "tool")
   expect(history).toHaveLength(1)
   expect(history[0]!.tool).toEqual(calls[1]!)
 })
@@ -182,7 +182,7 @@ test("'tools ' and 'ferramentas ' run the variety turn: every kind of call, one 
     expect(task!.summary).toBe("Check the changelog for breaking changes")
     expect(mcp!.summary).toBe("browser · take_screenshot")
     expect(events.at(-1)).toEqual({ type: "agentStateChanged", agentRef: root, state: "idle" })
-    const history = (await provider.load(root, 50)).messages
+    const history = (await provider.load(root, 50))!.messages
     expect(history.filter((message) => message.from === "tool").map((message) => message.tool)).toEqual([...final.values()])
     expect(history.at(-1)!.from).toBe("agent")
   }

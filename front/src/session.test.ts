@@ -56,6 +56,11 @@ test("an agent session: pending requests with the conversation text, activities,
   expect(sessionOf(map, {}, "sub")!.messages).toEqual([])
 })
 
+test("a failed conversation load is not repeated as a message: the history line above the conversation shows it once", () => {
+  const failed = { orq: [{ from: "user" as const, text: "hi" }, { from: "system" as const, text: "failure in loadConversation: Error: ENOENT" }, { from: "system" as const, text: "failure in sendMessage: offline" }] }
+  expect(sessionOf(map, failed, "orq")!.messages).toEqual([{ from: "user", text: "hi" }, { from: "system", text: "failure in sendMessage: offline" }])
+})
+
 test("every node without an agent can start one; without text it explains why", () => {
   expect(sessionOf(map, {}, "nota")!.canStart).toBe(true)
   const empty = sessionOf(map, {}, "vazio")!

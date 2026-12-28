@@ -39,10 +39,12 @@ export const canOpen = (map: MindMap, id: string): boolean => {
   return node.agent !== undefined || node.parent !== null
 }
 
+const loadFailure = /^(?:failure in|falha em) loadConversation: /
+
 export const sessionOf = (map: MindMap, conversations: Conversations, id: string): Session | null => {
   const node = map.nodes[id]
   if (!node || !canOpen(map, id)) return null
-  const messages = conversations[id] ?? []
+  const messages = (conversations[id] ?? []).filter((message) => message.from !== "system" || !loadFailure.test(message.text))
   const agent = node.agent
   const parentNode = node.parent === null ? undefined : map.nodes[node.parent]
   const asked = (requestId: string): string =>

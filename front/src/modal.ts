@@ -92,7 +92,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
   const starting = new Map<string, number>()
   const sending = new Map<string, string>()
   const loads = new Map<string, boolean>()
-  const loadFailed = new Set<string>()
+  const loadFailed = new Map<string, string>()
   const limits = new Map<string, number>()
   const interrupting = new Set<string>()
   let keepScroll = false
@@ -779,7 +779,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     loadFailed.delete(id)
     if (!dispatch({ type: "loadConversation", id, limit: limit ?? firstLoad })) {
       loads.delete(id)
-      loadFailed.add(id)
+      loadFailed.set(id, "")
     }
   }
 
@@ -811,7 +811,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     if (state === "loading") history.append(el("span", "", t("modal.loadingConversation")))
     else if (state === "capped") history.append(el("span", "", t("modal.olderBeyond", { n: maxLoad })))
     else if (state === "failed")
-      history.append(el("span", "s-bad", t("modal.conversationFailed")), button(t("modal.retry"), () => {
+      history.append(el("span", "s-bad", [t("modal.conversationFailed"), loadFailed.get(id)].filter(Boolean).join(" ")), button(t("modal.retry"), () => {
           if (loads.has(id)) return
           keepScroll = last > firstLoad
           requestLoad(id, last, false)
@@ -2098,7 +2098,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     } else if (action.type === "loadConversation") {
       loads.delete(action.id)
       if (action.id === current) keepScroll = false
-      if (!ok || core.more(action.id) === undefined) loadFailed.add(action.id)
+      if (!ok || core.more(action.id) === undefined) loadFailed.set(action.id, loadFailed.get(action.id) ?? "")
     } else if (action.type === "interruptAgent") interrupting.delete(action.id)
     else if (action.type === "untrack") untracking.delete(action.id)
     else if (action.type === "moveAgent") {
@@ -2200,11 +2200,12 @@ export const createSessionModal = (deps: Deps): SessionModal => {
       }
     }
     if (action.type === "untrack") untracking.delete(action.id)
-    const auto = action.type === "loadConversation" && loads.get(action.id) === true
     if (action.type === "loadConversation") {
       loads.delete(action.id)
-      loadFailed.add(action.id)
+      loadFailed.set(action.id, plain.replace(/^loadConversation: /, ""))
       if (action.id === current) keepScroll = false
+      refresh()
+      return true
     }
     if (action.type === "moveAgent") {
       moving = false
@@ -2232,7 +2233,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
       sentAnswers.delete(action.requestId)
       signatures.needs = ""
     }
-    notice = { text: error, tone: auto ? "info" : "error" }
+    notice = { text: error, tone: "error" }
     refresh()
     return true
   }

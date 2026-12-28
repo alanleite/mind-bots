@@ -65,7 +65,7 @@ const load = async (messages: unknown[], limit = 50) => {
       return found ? Response.json(found) : new Response("nope", { status: 404 })
     }) as unknown as typeof fetch,
   })
-  return (await observer.load!("ses_a", limit)).messages
+  return (await observer.load!("ses_a", limit))!.messages
 }
 
 test("history keeps tool calls in order between the user and agent messages, with final state, output and exit code", async () => {
