@@ -25,6 +25,7 @@ import { diverges, filterModels, orderModels, levelLabel, levelsOf, loadAllModel
 export type SessionModal = {
   open: (id: string, focus?: boolean) => void
   openSchedule: (id: string) => void
+  openReferences: (id: string) => void
   close: () => void
   current: () => string | null
   holds: (node: EventTarget | null) => boolean
@@ -2311,5 +2312,10 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     else editSchedule()
   }
 
-  return { open, openSchedule, close, current: () => current, holds: (node) => node instanceof Node && backdrop.contains(node), width, refresh, refused }
+  const openReferences = (id: string) => {
+    open(id)
+    if (current === id) tabs.select("refs", true)
+  }
+
+  return { open, openSchedule, openReferences, close, current: () => current, holds: (node) => node instanceof Node && backdrop.contains(node), width, refresh, refused }
 }

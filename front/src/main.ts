@@ -1303,13 +1303,9 @@ const bindArea = (area: HTMLTextAreaElement, id: string) => {
   })
   area.addEventListener("paste", (event) => {
     const pasted = (event.clipboardData?.getData("text/plain") ?? "").trim()
-    if (area.selectionStart === area.selectionEnd || !isWeb(pasted) || !isLink(pasted)) return
-    if (editing?.id === id && editing.fresh) {
-      if (editing.draft.trim() === "") return
-      event.preventDefault()
-      commitEdit()
-    } else event.preventDefault()
-    if (!map?.nodes[id] || !core.dispatch({ type: "setLink", id, link: pasted })) return
+    if (area.selectionStart === area.selectionEnd || !/^(https?:\/\/|mailto:)\S+$/i.test(pasted) || !isLink(pasted) || editing?.fresh || !map?.nodes[id]) return
+    event.preventDefault()
+    if (!core.dispatch({ type: "setLink", id, link: pasted })) return
     showToast(t("main.linkSet"))
   })
   area.addEventListener("blur", () => {
@@ -2097,6 +2093,7 @@ const menuItems = (id: string): MenuItem[] => {
   const url = linkOf(node)
   if (url) items.push({ label: t("main.menuOpenLink"), hint: "", run: () => openLink(id) })
   if (isRealId(id)) items.push({ label: node.link ? t("main.menuEditLink") : t("main.menuLink"), hint: "⌘K", run: () => openLinkField(id) })
+  if (!node.agent && !view.virtual[id] && (node.references?.length ?? 0) > 0) items.push({ label: t("main.menuReferences", { n: node.references!.length }), hint: "", run: () => modal.openReferences(id) })
   if (node.link !== undefined) items.push({ label: t("main.menuRemoveLink"), hint: "", run: () => core.dispatch({ type: "removeLink", id }) })
   items.push({ label: t("main.menuEditTitle"), hint: "F2", run: () => startEdit(id, "all") })
   if (view.expandable.has(id)) items.push({ label: view.hidden[id] ? t("main.menuExpand") : t("main.menuCollapse"), hint: t("main.keySpace"), run: () => toggle(id) })

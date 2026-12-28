@@ -680,4 +680,5 @@ export const pt: Record<keyof typeof en, string> = {
   "main.linkPathTitle": "Arquivo: {path}",
   "main.linkSet": "Link definido neste nó",
   "main.linkInvalid": "Um link é uma linha, até 2048 caracteres",
+  "main.menuReferences": "Referências ({n})",
 }

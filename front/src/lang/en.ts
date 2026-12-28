@@ -678,4 +678,5 @@ export const en = {
   "main.linkPathTitle": "File: {path}",
   "main.linkSet": "Link set on this node",
   "main.linkInvalid": "A link is one line, up to 2048 characters",
+  "main.menuReferences": "References ({n})",
 }
