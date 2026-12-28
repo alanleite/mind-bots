@@ -323,6 +323,17 @@ test("message, answer and interruption reach the imported session", async () => 
   ])
 })
 
+test("a permission OpenCode can save offers always, and answering always replies always", async () => {
+  const fake = startFake(["ses_m"], ["ses_m"])
+  fake.permissions.ses_m = [{ ...permission("per_1", "ses_m"), save: ["ls *"] }, permission("per_2", "ses_m")]
+  const { border, run } = boot(fake)
+  await run()
+  expect(border.state().map.nodes["agent:ses_m"]!.agent!.pending).toEqual([{ id: "per_1", kind: "permission", always: true }, { id: "per_2", kind: "permission" }])
+  expect(await border.act({ type: "answerRequest", id: "agent:ses_m", requestId: "per_2", answer: "always" })).toMatchObject({ ok: false })
+  await border.act({ type: "answerRequest", id: "agent:ses_m", requestId: "per_1", answer: "always" })
+  expect(fake.writes).toEqual([{ method: "POST", path: "/api/session/ses_m/permission/per_1/reply", body: { decision: "always" } }])
+})
+
 test("interrupting a session stopped at a request clears the node's pending request", async () => {
   const fake = startFake(["ses_i"], ["ses_i"])
   fake.permissions.ses_i = [permission("per_1", "ses_i")]

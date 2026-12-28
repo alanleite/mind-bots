@@ -9,6 +9,7 @@ export type SessionHint = {
   title?: string
   model?: string
   reasoning?: string
+  mode?: string
   parentRef?: string
   parentFixed?: boolean
   group?: SessionGroup
@@ -124,6 +125,7 @@ export const describeFix = (before: MindMap, after: MindMap, sessionRef: string)
     old.agent.model !== now.agent.model || old.agent.reasoning !== now.agent.reasoning
       ? `model in use ${modelLabel(old.agent.model, old.agent.reasoning)} → ${modelLabel(now.agent.model, now.agent.reasoning)}`
       : undefined,
+    old.agent.mode !== now.agent.mode && now.agent.mode !== undefined ? `permission mode in use ${old.agent.mode ?? "unknown"} → ${now.agent.mode}` : undefined,
     old.agent.owner !== now.agent.owner ? `owner session ${old.agent.owner ?? "none"} → ${now.agent.owner ?? "none"}` : undefined,
     old.agent.harness?.group?.key !== now.agent.harness?.group?.key ? `group ${old.agent.harness?.group?.title ?? "none"} → ${now.agent.harness?.group?.title ?? "none"}` : undefined,
     old.agent.harness?.folder !== undefined && now.agent.harness?.folder !== undefined && old.agent.harness.folder !== now.agent.harness.folder && old.agent.harness.group?.key === now.agent.harness.group?.key
@@ -173,11 +175,13 @@ export const placeSession = (map: MindMap, session: SessionHint, running: boolea
   const ownerMissing = Boolean(session.parentFixed && parentNode && node?.agent && node.agent.owner !== session.parentRef)
   const refreshed = node?.agent && (!sameFacts(node.agent.harness, facts) || ownerMissing)
   const remodeled = node?.agent && session.model !== undefined && (node.agent.model !== session.model || node.agent.reasoning !== session.reasoning)
+  const remoded = node?.agent && session.mode !== undefined && node.agent.mode !== session.mode
   const events: AgentEvent[] = node?.agent
     ? [
         ...titleChanged(map, session.ref, title),
         ...(refreshed ? [{ type: "agentHarnessChanged", agentRef: session.ref, harness: facts } as const] : []),
         ...(remodeled ? [{ type: "agentModelChanged", agentRef: session.ref, model: session.model!, ...(session.reasoning !== undefined ? { reasoning: session.reasoning } : {}) } as const] : []),
+        ...(remoded ? [{ type: "agentModeChanged", agentRef: session.ref, mode: session.mode! } as const] : []),
         ...(running === undefined ? [] : reconcile(session.ref, node.agent.state, running)),
       ]
     : [
@@ -192,6 +196,7 @@ export const placeSession = (map: MindMap, session: SessionHint, running: boolea
           provider,
           model: session.model ?? "unknown",
           ...(session.model !== undefined && session.reasoning !== undefined ? { reasoning: session.reasoning } : {}),
+          ...(session.mode !== undefined ? { mode: session.mode } : {}),
         },
         ...(running ? [] : [stateChanged(session.ref, "idle")]),
       ]

@@ -5,6 +5,7 @@ import type { ModelsPage, ModelsResult } from "./models"
 import type { SkillOption, SkillsResult } from "./schedule"
 import type { McpInfo, McpResult } from "./harness-lists"
 import type { FolderResult, Place } from "./folders"
+import { modesOf, type Modes } from "./modes"
 import type { Core, Partial, Status } from "./core-adapter"
 import { confirmSide, entryOf, planRedo, planUndo, type Entry } from "./history"
 
@@ -18,7 +19,7 @@ export type SocketLike = {
 }
 
 type ServerMessage =
-  | { type: "state"; map: MindMap; conversations?: Conversations; providers?: unknown; capabilities?: unknown; zone?: unknown }
+  | { type: "state"; map: MindMap; conversations?: Conversations; providers?: unknown; capabilities?: unknown; modes?: unknown; zone?: unknown }
   | { type: "mapEvents"; events: MapEvent[] }
   | { type: "conversationEvents"; events: ConversationEvent[] }
   | { type: "refused"; id?: string; error: string; code?: string }
@@ -33,7 +34,7 @@ type ServerMessage =
   | { type: "folder"; id?: string; provider: string; place: Place }
 
 const maxInflight = 500
-const sessionActions = new Set(["startAgent", "sendMessage", "answerRequest", "loadConversation", "interruptAgent", "moveAgent", "selectModel", "changeFolder", "setSchedule", "pauseSchedule", "resumeSchedule", "removeSchedule"])
+const sessionActions = new Set(["startAgent", "sendMessage", "answerRequest", "loadConversation", "interruptAgent", "moveAgent", "selectModel", "selectMode", "changeFolder", "setSchedule", "pauseSchedule", "resumeSchedule", "removeSchedule"])
 const isSessionAction = (action: Action): boolean => sessionActions.has(action.type)
 export const handshakeMs = 10_000
 
@@ -66,6 +67,7 @@ export const createRemoteCore = (
   let conversations: Conversations = {}
   let providers: string[] = []
   let capabilities: Capabilities = null
+  let modes: Modes = {}
   let zone: string | null = null
   const conversationListeners: Array<() => void> = []
   const appliedListeners: Array<(action: Action, ok: boolean) => void> = []
@@ -188,6 +190,7 @@ export const createRemoteCore = (
       map = message.map
       conversations = message.conversations ?? {}
       capabilities = capabilitiesOf(message.capabilities)
+      modes = modesOf(message.modes)
       zone = typeof message.zone === "string" && message.zone !== "" ? message.zone : null
       providers = Array.isArray(message.providers) ? message.providers.filter((name): name is string => typeof name === "string" && name !== "") : []
       more = {}
@@ -394,6 +397,7 @@ export const createRemoteCore = (
     },
     providers: () => providers,
     capabilities: () => capabilities,
+    modes: () => modes,
     zone: () => zone,
     catalog: (request, provider) =>
       new Promise<CatalogResult>((resolve) => {

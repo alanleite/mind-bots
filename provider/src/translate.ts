@@ -26,6 +26,8 @@ export const initialState = (contextWindow: number): TranslateState => ({ agents
 export const mapOrigin = { mindBots: "map" }
 export const fromMap = (metadata: { mindBots?: unknown } | undefined): boolean => metadata?.mindBots === "map"
 
+export const permissionDecision = (answer: string) => (answer === "always" ? "always" : answer === "allow" ? "once" : "reject")
+
 const inboxTtlMs = 15 * 60_000
 const inboxLimit = 200
 
@@ -354,7 +356,7 @@ const sessionEvents = (state: TranslateState, raw: RawEvent, ref: AgentRef): Pro
       return [
         stateChanged(ref, "waiting_user"),
         activity(ref, `waiting for permission: ${String(data.action).slice(0, 40)}`, "waiting"),
-        { type: "agentAsked", agentRef: ref, requestId: data.id, kind: "permission", text: `${data.action} ${data.resources.join(" ")}` },
+        { type: "agentAsked", agentRef: ref, requestId: data.id, kind: "permission", text: `${data.action} ${data.resources.join(" ")}`, ...(Array.isArray(data.save) && data.save.length > 0 ? { always: true as const } : {}) },
       ]
     case "permission.replied":
       return [requestClosed(ref, data.requestID), stateChanged(ref, "working")]

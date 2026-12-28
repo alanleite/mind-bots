@@ -1,7 +1,7 @@
 import type { ActivityKind, AgentTask, ToolCall } from "../../core/index"
 import type { FileData, HarnessMessage, ProviderEvent, RequestKind } from "./contract"
 import { listedFiles, noFiles, withMissing, withPaths, type LocalFiles } from "./local-files"
-import type { ModelInfo } from "./provider"
+import type { ModeInfo, ModelInfo } from "./provider"
 import { textMentions, type Mention } from "./references"
 import { toolCall } from "./tools"
 import { toolKind, toolLabel } from "./translate"
@@ -16,6 +16,7 @@ export type SessionSummary = {
   title?: string
   model?: string
   reasoning?: string
+  mode?: string
   tokens?: number
 }
 
@@ -28,9 +29,27 @@ export type TailState = {
   tools: Record<string, PendingTool>
   model?: string
   reasoning?: string
+  mode?: string
 }
 
-export type StreamRequest = { tool: string; input: Record<string, any>; agent: string; text: string }
+export type StreamRequest = { tool: string; input: Record<string, any>; agent: string; text: string; suggestions?: Line[] }
+
+export const bypass = "bypassPermissions"
+
+export const claudeModes: ModeInfo[] = [
+  { ref: "default", title: "Ask before actions", description: "Asks before each tool that needs permission" },
+  { ref: "acceptEdits", title: "Accept edits", description: "Edits files in the working folders without asking; still asks before other tools" },
+  { ref: "plan", title: "Plan", description: "Reads and plans without changing anything" },
+  { ref: "auto", title: "Auto", description: "Claude Code decides which actions are safe to run without asking and blocks risky ones" },
+  { ref: "dontAsk", title: "Don't ask", description: "Never asks: anything not already allowed is denied" },
+  { ref: bypass, title: "Bypass permissions", description: "Runs every tool without asking, including commands and edits outside the folder", danger: true },
+]
+
+const safeModes = new Set(claudeModes.filter((mode) => !mode.danger).map((mode) => mode.ref))
+
+export const safeSuggestions = (raw: unknown): Line[] =>
+  (Array.isArray(raw) ? raw : []).filter((item: unknown): item is Line => item !== null && typeof item === "object" && ((item as Line).type !== "setMode" || safeModes.has(String((item as Line).mode))))
+
 
 export const openFor = (state: StreamState, agent: string): boolean => Object.values(state.requests).some((request) => request.agent === agent)
 
@@ -62,6 +81,8 @@ export const splitRef = (ref: string): { session: string; agent?: string } => {
   const at = ref.indexOf(":")
   return at < 0 ? { session: ref } : { session: ref.slice(0, at), agent: ref.slice(at + 1) }
 }
+
+const modeOf = (line: Line): string | undefined => (line.type === "user" && typeof line.permissionMode === "string" && line.permissionMode !== "" ? line.permissionMode : undefined)
 
 const timeOf = (line: Line) => (typeof line.timestamp === "string" ? Date.parse(line.timestamp) : Number.NaN)
 
@@ -170,6 +191,7 @@ export const summarize = (head: Line[], tail: Line[]): SessionSummary => {
   const title = custom ?? ai ?? (prompt !== undefined ? shortTitle(prompt) : undefined)
   const cwd = first((line) => (typeof line.cwd === "string" ? line.cwd : undefined))
   const via = first((line) => (typeof line.entrypoint === "string" ? line.entrypoint : undefined))
+  const mode = last(modeOf)
   return {
     ...(cwd !== undefined ? { cwd } : {}),
     ...(via !== undefined ? { via } : {}),
@@ -178,6 +200,7 @@ export const summarize = (head: Line[], tail: Line[]): SessionSummary => {
     ...(title !== undefined && title !== "" ? { title } : {}),
     ...(assistant ? { model: assistant.message.model as string } : {}),
     ...(assistant && typeof assistant.effort === "string" ? { reasoning: assistant.effort as string } : {}),
+    ...(mode !== undefined ? { mode } : {}),
     ...(assistant && tokensOf(assistant.message.usage) !== undefined ? { tokens: tokensOf(assistant.message.usage) } : {}),
   }
 }
@@ -241,6 +264,7 @@ export const initialTail = (summary: SessionSummary = {}): TailState => ({
   tools: {},
   ...(summary.model !== undefined ? { model: summary.model } : {}),
   ...(summary.reasoning !== undefined ? { reasoning: summary.reasoning } : {}),
+  ...(summary.mode !== undefined ? { mode: summary.mode } : {}),
 })
 
 export type TailResult = { state: TailState; events: ProviderEvent[]; title?: string; ended: boolean }
@@ -251,6 +275,11 @@ export const translateLines = (state: TailState, ref: string, lines: Line[], win
   let ended = false
   const events: ProviderEvent[] = []
   for (const line of lines) {
+    const mode = modeOf(line)
+    if (mode !== undefined && mode !== current.mode) {
+      current = { ...current, mode }
+      events.push({ type: "agentModeChanged", agentRef: ref, mode })
+    }
     if (line.type === "custom-title" && typeof line.customTitle === "string" && line.customTitle.trim() !== "") {
       current = { ...current, customTitle: true }
       title = line.customTitle.trim()
@@ -410,10 +439,12 @@ export const translateStream = (state: StreamState, ref: string, message: Line):
     const request = message.request
     const tool = String(request.tool_name ?? "")
     const agent = typeof request.agent_id === "string" && request.agent_id !== "" ? subagentRef(ref, request.agent_id) : ref
+    const suggestions = safeSuggestions(request.permission_suggestions)
+    const always = requestKind(tool) === "permission" && suggestions.length > 0
     return {
-      state: { ...state, requests: { ...state.requests, [message.request_id]: { tool, input: request.input ?? {}, agent, text: requestText(request) } } },
+      state: { ...state, requests: { ...state.requests, [message.request_id]: { tool, input: request.input ?? {}, agent, text: requestText(request), ...(always ? { suggestions } : {}) } } },
       events: [
-        { type: "agentAsked", agentRef: agent, requestId: message.request_id, kind: requestKind(tool), text: requestText(request) },
+        { type: "agentAsked", agentRef: agent, requestId: message.request_id, kind: requestKind(tool), text: requestText(request), ...(always ? { always: true as const } : {}) },
         { type: "agentStateChanged", agentRef: agent, state: "waiting_user" },
         { type: "agentActivity", agentRef: agent, activity: tool === "AskUserQuestion" ? "waiting for an answer" : `waiting for permission: ${String(request.display_name ?? tool)}`, kind: "waiting" },
       ],
@@ -427,16 +458,40 @@ export const translateStream = (state: StreamState, ref: string, message: Line):
       events: [{ type: "agentRequestClosed", agentRef: closed!.agent, requestId: message.request_id }, ...(openFor(next, closed!.agent) ? [] : [{ type: "agentStateChanged" as const, agentRef: closed!.agent, state: "working" as const }])],
     }
   }
+  if (message.type === "system" && (message.subtype === "init" || message.subtype === "status") && typeof message.permissionMode === "string" && message.permissionMode !== "")
+    return { state, events: [{ type: "agentModeChanged", agentRef: ref, mode: message.permissionMode }] }
   if (message.type === "system" && message.subtype === "background_tasks_changed" && Array.isArray(message.tasks)) return { state: { ...state, background: message.tasks.length }, events: [] }
   if (message.type === "assistant" && message.parent_tool_use_id == null && typeof message.message?.id === "string") return { state: { ...state, message: message.message.id }, events: [] }
   return { state, events: [] }
 }
 
-export const permissionReply = (request: { tool: string; input: Record<string, any> }, kind: RequestKind, answer: string): Record<string, unknown> => {
+export const sessionPermissions = (suggestions: Line[] = []): Line[] => suggestions.map((suggestion) => ({ ...suggestion, destination: "session" }))
+
+export type Grants = { rules: string[]; dirs: string[] }
+
+export const grantsOf = (updates: Line[], known: Grants = { rules: [], dirs: [] }): Grants =>
+  updates.reduce<Grants>((grants, update) => {
+    if (update.type === "addRules" && update.behavior === "allow" && Array.isArray(update.rules)) {
+      const rules = update.rules.flatMap((rule: Line) =>
+        typeof rule?.toolName === "string" && rule.toolName !== "" ? [typeof rule.ruleContent === "string" && rule.ruleContent !== "" ? `${rule.toolName}(${rule.ruleContent})` : rule.toolName] : [],
+      )
+      return { ...grants, rules: [...new Set([...grants.rules, ...rules])] }
+    }
+    if (update.type === "addDirectories" && Array.isArray(update.directories))
+      return { ...grants, dirs: [...new Set([...grants.dirs, ...update.directories.filter((dir: unknown) => typeof dir === "string" && dir !== "")])] }
+    return grants
+  }, known)
+
+export const grantedMode = (updates: Line[]): string | undefined => updates.findLast((update) => update.type === "setMode" && typeof update.mode === "string" && update.mode !== "")?.mode
+
+export const grantArgs = (grants: Grants | undefined): string[] => [...(grants && grants.rules.length > 0 ? ["--allowedTools", ...grants.rules] : []), ...(grants?.dirs ?? []).flatMap((dir) => ["--add-dir", dir])]
+
+export const permissionReply = (request: { tool: string; input: Record<string, any>; suggestions?: Line[] }, kind: RequestKind, answer: string): Record<string, unknown> => {
   if (kind === "question") {
     const questions: Line[] = Array.isArray(request.input.questions) ? request.input.questions : []
     return { behavior: "allow", updatedInput: { ...request.input, answers: Object.fromEntries(questions.map((question) => [String(question.question ?? ""), answer])) } }
   }
+  if (answer === "always") return { behavior: "allow", updatedInput: request.input, updatedPermissions: sessionPermissions(request.suggestions) }
   return answer === "allow" ? { behavior: "allow", updatedInput: request.input } : { behavior: "deny", message: "denied by User on the map" }
 }
 

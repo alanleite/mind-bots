@@ -7,7 +7,7 @@ import { commandPrefix, mcpList, skillList, skillPrompt, isRecent, locationGone,
 import { absolutePath, fileCandidates, recognitionEvent, recognize, type Recognition } from "./references"
 import { adoptChildren, describeFixes, followed, unownedSessions, type SessionGroup, groupPlacement, titleChanged, nodeOfSession, placeSession, touched } from "./sessions"
 import { parseSse } from "./sse"
-import { entryRef, modelList, type HarnessModelEntry, clearInbox, failure, forgetInbox, forgetStreams, formAnswer, fromMap, initialState, isMapInbox, loseStreams, mapOrigin, modelInUse, modelRef, register, storedTool, translate, unseenDelivery, type RawEvent } from "./translate"
+import { entryRef, modelList, type HarnessModelEntry, clearInbox, failure, forgetInbox, forgetStreams, formAnswer, fromMap, initialState, isMapInbox, permissionDecision, loseStreams, mapOrigin, modelInUse, modelRef, register, storedTool, translate, unseenDelivery, type RawEvent } from "./translate"
 
 export type ObserverConfig = {
   baseUrl: string
@@ -500,7 +500,7 @@ export const createObserver = (config: ObserverConfig): Provider => {
       if (newestFirst.length > limit || page.data.length < pageSize || cursor === null) break
     }
     const asked = (await pendingEvents(sessionId)).flatMap((event): HarnessMessage[] =>
-      event.type === "agentAsked" ? [{ from: "agent", text: event.text, request: { id: event.requestId, kind: event.kind } }] : [],
+      event.type === "agentAsked" ? [{ from: "agent", text: event.text, request: { id: event.requestId, kind: event.kind, ...(event.always ? { always: true as const } : {}) } }] : [],
     )
     return { messages: [...newestFirst.slice(0, limit).reverse(), ...asked], more: newestFirst.length > limit }
   }
@@ -601,7 +601,7 @@ export const createObserver = (config: ObserverConfig): Provider => {
     },
     reply: async (agent, requestId, kind, answer) => {
       if (kind === "permission") {
-        await write("POST", `/api/session/${agent}/permission/${requestId}/reply`, { decision: answer === "allow" ? "once" : "reject" })
+        await write("POST", `/api/session/${agent}/permission/${requestId}/reply`, { decision: permissionDecision(answer) })
         return
       }
       const keys = tstate.forms[requestId]

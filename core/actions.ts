@@ -159,6 +159,7 @@ export const applyAction = (map: MindMap, action: Action, now?: number): Applied
       if (action.role === "subagent") return fail("subagent is a harness fact (a session with a parent session); when starting from the map, choose orchestrator or lead")
       if (!action.provider || !action.model) return fail("provider and model cannot be empty")
       if (action.reasoning === "") return fail("reasoning cannot be empty; for the model's default, omit the field")
+      if (action.mode === "") return fail("mode cannot be empty; for the harness's default, omit the field")
       const { role, provider, model } = action
       if (action.group !== undefined && (typeof action.group !== "string" || action.group === "")) return fail("group must be the key of a harness group")
       if (action.folder !== undefined && !folderText(action.folder)) return fail("folder must be a harness folder")
@@ -174,6 +175,7 @@ export const applyAction = (map: MindMap, action: Action, now?: number): Applied
           provider,
           model,
           ...(action.reasoning !== undefined ? { reasoning: action.reasoning } : {}),
+          ...(action.mode !== undefined ? { mode: action.mode } : {}),
           ...(group !== undefined ? { group } : {}),
           ...(folder !== undefined ? { folder } : {}),
         },
@@ -202,6 +204,15 @@ export const applyAction = (map: MindMap, action: Action, now?: number): Applied
       if (node.agent.selection?.model === selection.model && node.agent.selection.reasoning === selection.reasoning) return done(map, [])
       return done(map, [{ type: "nodeChanged", id: node.id, changes: { agent: { ...node.agent, selection } } }])
     }
+    case "selectMode": {
+      const node = getNode(map.nodes, action.id)
+      if (!node) return fail(`node "${action.id}" does not exist`)
+      if (!node.agent) return fail(`node "${action.id}" has no agent`)
+      if (action.mode === "") return fail("mode cannot be empty")
+      if (node.agent.modeChoice === action.mode) return done(map, [])
+      const command: Command = { type: "setMode", provider: node.agent.provider, agentRef: node.agent.ref, mode: action.mode }
+      return done(map, [{ type: "nodeChanged", id: node.id, changes: { agent: { ...node.agent, modeChoice: action.mode } } }], [command])
+    }
     case "sendMessage": {
       const agent = liveAgent(map, action.id)
       if (typeof agent === "string") return fail(agent)
@@ -217,6 +228,7 @@ export const applyAction = (map: MindMap, action: Action, now?: number): Applied
           text: action.text,
           ...(attachments.length > 0 ? { attachments } : {}),
           ...(agent.selection ? { selection: nextSelection(agent) } : {}),
+          ...(agent.modeChoice ? { mode: agent.modeChoice } : {}),
         },
       ])
     }
@@ -225,8 +237,10 @@ export const applyAction = (map: MindMap, action: Action, now?: number): Applied
       if (typeof agent === "string") return fail(agent)
       const request = agent.pending?.find((r) => r.id === action.requestId)
       if (!request) return fail(`request "${action.requestId}" is not pending in "${action.id}"`)
-      if (request.kind === "permission" && action.answer !== "allow" && action.answer !== "deny")
-        return fail('the answer to a permission must be "allow" or "deny"')
+      if (request.kind === "permission" && action.answer !== "allow" && action.answer !== "deny" && action.answer !== "always")
+        return fail('the answer to a permission must be "allow", "always" or "deny"')
+      if (action.answer === "always" && request.kind === "permission" && !request.always)
+        return fail(`the harness does not offer always allowing request "${request.id}"; allow it once or deny it`)
       if (action.answer.trim() === "") return fail("the answer cannot be empty")
       const { pending, ...rest } = agent
       const remaining = (pending ?? []).filter((r) => r.id !== request.id)
@@ -235,7 +249,7 @@ export const applyAction = (map: MindMap, action: Action, now?: number): Applied
       return done(
         map,
         [{ type: "nodeChanged", id: action.id, changes: { agent: next } }],
-        [{ type: "answerRequest", provider: agent.provider, agentRef: agent.ref, requestId: request.id, kind: request.kind, answer: action.answer }],
+        [{ type: "answerRequest", provider: agent.provider, agentRef: agent.ref, requestId: request.id, kind: request.kind, answer: action.answer, ...(request.always ? { always: true as const } : {}) }],
       )
     }
     case "interruptAgent": {

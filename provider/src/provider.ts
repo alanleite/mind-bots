@@ -157,15 +157,25 @@ export const modelRefusal = (models: ModelInfo[], provider: string, model: strin
 
 export type Place = { folder: string; group: { key: string; title: string } }
 
+export type ModeInfo = { ref: string; title: string; description?: string; danger?: true }
+
+export const modeRefusal = (modes: ModeInfo[] | undefined, provider: string, mode: string): { code: string; error: string } | undefined => {
+  if (!modes) return { code: "modes-unsupported", error: `provider ${provider} does not support choosing the permission mode` }
+  if (modes.some((candidate) => candidate.ref === mode)) return undefined
+  return { code: "mode-unknown", error: `permission mode "${mode}" does not exist in provider ${provider}; it offers ${modes.map((candidate) => candidate.ref).join(", ")}` }
+}
+
 export type Provider = {
   subscribe: (listener: (event: ProviderEvent) => void) => () => void
-  start?: (request: string, model?: string, group?: string, reasoning?: string, folder?: string) => Promise<AgentRef>
+  start?: (request: string, model?: string, group?: string, reasoning?: string, folder?: string, mode?: string) => Promise<AgentRef>
   locate?: (folder: string) => Promise<Place>
-  send?: (agent: AgentRef, request: string, selection?: ModelSelection) => Promise<void>
-  attach?: (agent: AgentRef, request: string, files: FileData[], selection?: ModelSelection) => Promise<void>
+  send?: (agent: AgentRef, request: string, selection?: ModelSelection, mode?: string) => Promise<void>
+  attach?: (agent: AgentRef, request: string, files: FileData[], selection?: ModelSelection, mode?: string) => Promise<void>
   models?: () => Promise<ModelInfo[]>
+  modes?: ModeInfo[]
+  setMode?: (agent: AgentRef, mode: string) => Promise<void>
   skills?: (agent: AgentRef) => Promise<SkillInfo[]>
-  runSkill?: (agent: AgentRef, skill: string, text: string | undefined, selection?: ModelSelection) => Promise<void>
+  runSkill?: (agent: AgentRef, skill: string, text: string | undefined, selection?: ModelSelection, mode?: string) => Promise<void>
   mcps?: (agent: AgentRef) => Promise<McpServer[]>
   reply?: (agent: AgentRef, requestId: string, kind: RequestKind, answer: string) => Promise<void>
   interrupt?: (agent: AgentRef) => Promise<void>
@@ -200,6 +210,7 @@ const capabilityNames: [string, (provider: Provider) => boolean][] = [
   ["interrupt", (provider) => provider.interrupt !== undefined],
   ["loadConversation", (provider) => provider.load !== undefined],
   ["models", (provider) => provider.models !== undefined],
+  ["modes", (provider) => provider.modes !== undefined],
   ["skills", (provider) => provider.skills !== undefined && provider.runSkill !== undefined],
   ["mcp", (provider) => provider.mcps !== undefined],
   ["regroup", (provider) => provider.regroup !== undefined],

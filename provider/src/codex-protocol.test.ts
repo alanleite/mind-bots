@@ -152,6 +152,20 @@ test("question to the user and answers to each kind of request", () => {
   expect(translateRequest(initialCodex(), 8, "item/tool/call", { threadId: A }).events).toEqual([])
 })
 
+test("always allow in Codex: acceptForSession for commands that offer it and for file changes, session scope for extra permissions; refused where Codex has no session approval", () => {
+  const offered = translateRequest(initialCodex(), 3, "item/commandExecution/requestApproval", { threadId: A, itemId: "c1", command: "ls", availableDecisions: ["accept", "acceptForSession", "decline"] })
+  expect(offered.events[0]).toMatchObject({ type: "agentAsked", requestId: "c1", always: true })
+  expect(requestReply(offered.state.requests.c1!, "always")).toEqual({ decision: "acceptForSession" })
+  const narrow = translateRequest(initialCodex(), 4, "item/commandExecution/requestApproval", { threadId: A, itemId: "c2", command: "ls", availableDecisions: ["accept", "cancel"] })
+  expect(narrow.events[0]).not.toHaveProperty("always")
+  expect(() => requestReply(narrow.state.requests.c2!, "always")).toThrow("Codex offers no way to always allow this request")
+  const files = { ref: A, raw: 5, method: "item/fileChange/requestApproval", params: {} }
+  expect(requestReply(files, "always")).toEqual({ decision: "acceptForSession" })
+  expect(requestReply({ ...files, method: "item/permissions/requestApproval", params: { permissions: { network: { enabled: true } } } }, "always")).toEqual({ permissions: { network: { enabled: true } }, scope: "session" })
+  expect(() => requestReply({ ...files, method: "mcpServer/elicitation/request" }, "always")).toThrow()
+  expect(requestReply({ ref: A, raw: 6, method: "item/tool/requestUserInput", params: { questions: [{ id: "w" }] } }, "always")).toEqual({ answers: { w: { answers: ["always"] } } })
+})
+
 test("conversation read from Codex: from oldest to newest, user and agent text with the shell calls between them", async () => {
   const turns = (await Bun.file(join(fixtures, "turns.json")).json()).data
   expect(historyOf(turns)).toEqual([

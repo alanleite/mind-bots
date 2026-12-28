@@ -209,6 +209,7 @@ export const tickSchedules = (map: MindMap, now: number): Applied => {
       at: now,
       ...tidy(schedule).task,
       ...(agent.selection ? { selection: nextSelection(agent) } : {}),
+      ...(agent.modeChoice ? { mode: agent.modeChoice } : {}),
     })
   }
   return done(map, events, commands)

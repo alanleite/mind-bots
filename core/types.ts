@@ -16,7 +16,7 @@ export type AgentTask = { title: string; status: TaskStatus }
 
 export type RequestKind = "permission" | "question"
 
-export type PendingRequest = { id: string; kind: RequestKind }
+export type PendingRequest = { id: string; kind: RequestKind; always?: true }
 
 export type CreatedBy = { kind: "session" | "automation"; ref?: string }
 
@@ -41,6 +41,8 @@ export type Agent = {
   model: string
   reasoning?: string
   selection?: ModelSelection
+  mode?: string
+  modeChoice?: string
   state: AgentState
   contextUsed: number
   activity?: string
@@ -117,9 +119,10 @@ export type Action =
   | { type: "removeLink"; id: string }
   | { type: "addReference"; id: string; reference: Reference }
   | { type: "removeReference"; id: string; index: number; target?: string }
-  | { type: "startAgent"; id: string; role: AgentRole; provider: string; model: string; reasoning?: string; group?: string; folder?: string }
+  | { type: "startAgent"; id: string; role: AgentRole; provider: string; model: string; reasoning?: string; mode?: string; group?: string; folder?: string }
   | { type: "changeFolder"; id: string; folder: string; group?: string }
   | { type: "selectModel"; id: string; model: string; reasoning?: string }
+  | { type: "selectMode"; id: string; mode: string }
   | { type: "sendMessage"; id: string; text: string; attachments?: Attachment[] }
   | { type: "answerRequest"; id: string; requestId: string; answer: string }
   | { type: "interruptAgent"; id: string }
@@ -153,8 +156,11 @@ export type AgentEvent =
       model: string
       reasoning?: string
       selection?: ModelSelection
+      mode?: string
+      modeChoice?: string
     }
   | { type: "agentModelChanged"; agentRef: string; model: string; reasoning?: string }
+  | { type: "agentModeChanged"; agentRef: string; mode: string }
   | { type: "agentTitleChanged"; agentRef: string; title: string }
   | { type: "agentStateChanged"; agentRef: string; state: AgentState }
   | { type: "agentActivity"; agentRef: string; activity: string; kind?: ActivityKind }
@@ -163,7 +169,7 @@ export type AgentEvent =
   | { type: "agentTasksChanged"; agentRef: string; tasks: AgentTask[] }
   | { type: "agentSaid"; agentRef: string; text: string; attachments?: Attachment[] }
   | { type: "userSaid"; agentRef: string; text: string; attachments?: Attachment[]; harnessId?: string }
-  | { type: "agentAsked"; agentRef: string; requestId: string; kind: RequestKind; text: string }
+  | { type: "agentAsked"; agentRef: string; requestId: string; kind: RequestKind; text: string; always?: true }
   | { type: "agentHistory"; agentRef: string; messages: Message[]; more: boolean }
   | { type: "agentRequestClosed"; agentRef: string; requestId: string }
   | { type: "agentHarnessChanged"; agentRef: string; harness: HarnessFacts }
@@ -190,16 +196,17 @@ export type MapEvent =
   | { type: "nodeRemoved"; id: string }
 
 export type Command =
-  | { type: "startAgent"; nodeId: string; request: string; role: AgentRole; provider: string; model: string; reasoning?: string; group?: string; folder?: string }
-  | { type: "sendMessage"; provider: string; agentRef: string; text: string; attachments?: Attachment[]; selection?: ModelSelection }
-  | { type: "answerRequest"; provider: string; agentRef: string; requestId: string; kind: RequestKind; answer: string }
+  | { type: "startAgent"; nodeId: string; request: string; role: AgentRole; provider: string; model: string; reasoning?: string; mode?: string; group?: string; folder?: string }
+  | { type: "sendMessage"; provider: string; agentRef: string; text: string; attachments?: Attachment[]; selection?: ModelSelection; mode?: string }
+  | { type: "setMode"; provider: string; agentRef: string; mode: string }
+  | { type: "answerRequest"; provider: string; agentRef: string; requestId: string; kind: RequestKind; answer: string; always?: true }
   | { type: "interruptAgent"; provider: string; agentRef: string }
   | { type: "loadConversation"; provider: string; agentRef: string; limit: number }
   | { type: "importSession"; provider: string; ref: string; under: string }
   | { type: "importGroup"; provider: string; key: string; under: string }
   | { type: "regroupAgent"; provider: string; agentRef: string; group: string; folder?: string }
   | { type: "renameAgent"; provider: string; agentRef: string; title: string }
-  | { type: "runSchedule"; provider: string; agentRef: string; at: number; skill?: string; text?: string; selection?: ModelSelection }
+  | { type: "runSchedule"; provider: string; agentRef: string; at: number; skill?: string; text?: string; selection?: ModelSelection; mode?: string }
 
 export type ToolState = "running" | "done" | "failed"
 

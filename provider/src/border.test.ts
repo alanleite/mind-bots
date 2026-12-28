@@ -551,3 +551,33 @@ test("a scheduled run checks the stored choice like a send: a level the session 
   await settle()
   expect(sent).toEqual([{ model: "simulated/large", reasoning: "medium" }])
 })
+
+test("permission mode at the border: refused without the capability or for an unknown mode; the choice reaches setMode, each send and each scheduled run", async () => {
+  const sent: (string | undefined)[] = []
+  const set: string[] = []
+  const modes = [{ ref: "ask", title: "Ask" }, { ref: "edits", title: "Edits" }]
+  const provider: Provider = {
+    ...createSimulatedProvider(instant),
+    modes,
+    setMode: async (_agent, mode) => void set.push(mode),
+    send: async (_agent, _text, _selection, mode) => void sent.push(mode),
+  }
+  const t0 = 1_700_000_000_000
+  const base = map()
+  base.nodes.n1 = { ...base.nodes.n1!, agent: { ref: "s1", provider: "simulated", model: "simulated/large", state: "idle", contextUsed: 0 }, schedule: { when: { kind: "at", at: t0 + 1000 }, task: { text: "check" }, next: t0 + 1000 } }
+  let now = t0
+  const border = createBorder(base, { simulated: provider }, {}, undefined, () => now)
+  expect(await border.act({ type: "selectMode", id: "n1", mode: "nope" })).toEqual({ ok: false, code: "mode-unknown", error: 'permission mode "nope" does not exist in provider simulated; it offers ask, edits' })
+  expect(await border.act({ type: "selectMode", id: "n1", mode: "edits" })).toMatchObject({ ok: true, errors: [] })
+  expect(set).toEqual(["edits"])
+  expect(border.state().map.nodes.n1!.agent!.modeChoice).toBe("edits")
+  await border.act({ type: "sendMessage", id: "n1", text: "hi" })
+  now = t0 + 2000
+  await border.tick()
+  await settle()
+  expect(sent).toEqual(["edits", "edits"])
+  expect(border.modes()).toEqual({ simulated: modes })
+  const plain = createBorder(base, { simulated: createSimulatedProvider(instant) })
+  expect(plain.modes()).toEqual({})
+  expect(await plain.act({ type: "selectMode", id: "n1", mode: "edits" })).toMatchObject({ ok: false, code: "modes-unsupported" })
+})

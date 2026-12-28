@@ -474,3 +474,71 @@ test("a request of the owner still open when its turn ends keeps it waiting; whe
   expect(agent().pending).toBeUndefined()
   expect(run.ended).toBe(true)
 })
+
+test("permission modes: chosen at start, switched live with set_permission_mode, reported by the CLI; always allow keeps the grants for the next process; bypass only on an explicit pick", async () => {
+  const { provider, work, fakes } = await setup()
+  const border = createBorder(empty(), { [claudeCodeName]: provider })
+  await provider.observe!(border.host, { control: true })
+  await border.act({ type: "createNode", id: "n1", parent: "root", title: "make a folder" })
+  expect(await border.act({ type: "startAgent", id: "n1", role: "lead", provider: claudeCodeName, model: "example-small-1", mode: "nope", group: work })).toMatchObject({ ok: false, code: "mode-unknown" })
+  expect(await border.act({ type: "startAgent", id: "n1", role: "lead", provider: claudeCodeName, model: "example-small-1", mode: "plan", group: work })).toMatchObject({ ok: true, errors: [] })
+  const node = () => border.state().map.nodes.n1!
+  const ref = node().agent!.ref
+  const run = fakes.find((fake) => fake.args.includes("--session-id"))!
+  expect(run.args).toEqual(expect.arrayContaining(["--permission-mode", "plan"]))
+  expect(run.args).not.toContain("--allow-dangerously-skip-permissions")
+  expect(node().agent!.modeChoice).toBe("plan")
+  run.push({ type: "system", subtype: "init", permissionMode: "plan" })
+  await until(() => node().agent!.mode === "plan")
+
+  expect(await border.act({ type: "selectMode", id: "n1", mode: "default" })).toMatchObject({ ok: true, errors: [] })
+  expect(run.written.at(-1)).toMatchObject({ type: "control_request", request: { subtype: "set_permission_mode", mode: "default" } })
+  run.push({ type: "system", subtype: "status", permissionMode: "default" })
+  await until(() => node().agent!.mode === "default")
+  expect(await border.act({ type: "selectMode", id: "n1", mode: "bypassPermissions" })).toMatchObject({ ok: true, errors: [] })
+  expect(run.written.at(-1)).toMatchObject({ request: { subtype: "set_permission_mode", mode: "default" } })
+  expect(await border.act({ type: "selectMode", id: "n1", mode: "default" })).toMatchObject({ ok: true, errors: [] })
+
+  const suggestions = [
+    { type: "addRules", rules: [{ toolName: "Bash", ruleContent: "mkdir -p d1" }], behavior: "allow", destination: "localSettings" },
+    { type: "addDirectories", directories: ["/example/extra"], destination: "session" },
+    { type: "setMode", mode: "acceptEdits", destination: "session" },
+  ]
+  run.push({ type: "control_request", request_id: "p1", request: { subtype: "can_use_tool", tool_name: "Bash", display_name: "Bash", input: { command: "mkdir -p d1" }, description: "Create d1", permission_suggestions: suggestions } })
+  await until(() => node().agent!.state === "waiting_user")
+  expect(node().agent!.pending).toEqual([{ id: "p1", kind: "permission", always: true }])
+  expect(await border.act({ type: "answerRequest", id: "n1", requestId: "p1", answer: "always" })).toMatchObject({ ok: true, errors: [] })
+  expect(run.written.find((message) => message.type === "control_response")).toEqual({
+    type: "control_response",
+    response: { subtype: "success", request_id: "p1", response: { behavior: "allow", updatedInput: { command: "mkdir -p d1" }, updatedPermissions: suggestions.map((item) => ({ ...item, destination: "session" })) } },
+  })
+  await until(() => node().agent!.modeChoice === "acceptEdits")
+  run.push({ type: "result", subtype: "success", is_error: false })
+  await until(() => node().agent!.state === "idle")
+  run.finish()
+
+  expect(await border.act({ type: "sendMessage", id: "n1", text: "again" })).toMatchObject({ ok: true, errors: [] })
+  const second = fakes.at(-1)!
+  expect(second.args).toEqual(expect.arrayContaining(["--resume", ref, "--permission-mode", "acceptEdits", "--allowedTools", "Bash(mkdir -p d1)", "--add-dir", "/example/extra"]))
+  second.push({ type: "result", subtype: "success", is_error: false })
+  await until(() => node().agent!.state === "idle")
+  second.finish()
+
+  expect(await border.act({ type: "selectMode", id: "n1", mode: "bypassPermissions" })).toMatchObject({ ok: true, errors: [] })
+  expect(await border.act({ type: "sendMessage", id: "n1", text: "go" })).toMatchObject({ ok: true, errors: [] })
+  expect(fakes.at(-1)!.args).toEqual(expect.arrayContaining(["--permission-mode", "bypassPermissions", "--allow-dangerously-skip-permissions"]))
+})
+
+test("a permission without suggestions offers no always; answering always is refused by the core", async () => {
+  const { provider, work, fakes } = await setup()
+  const border = createBorder(empty(), { [claudeCodeName]: provider })
+  await provider.observe!(border.host, { control: true })
+  await border.act({ type: "createNode", id: "n1", parent: "root", title: "look" })
+  await border.act({ type: "startAgent", id: "n1", role: "lead", provider: claudeCodeName, model: "example-small-1", group: work })
+  const run = fakes.find((fake) => fake.args.includes("--session-id"))!
+  expect(run.args).not.toContain("--permission-mode")
+  run.push({ type: "control_request", request_id: "p1", request: { subtype: "can_use_tool", tool_name: "WebFetch", input: { url: "https://example.com" } } })
+  await until(() => border.state().map.nodes.n1!.agent!.state === "waiting_user")
+  expect(border.state().map.nodes.n1!.agent!.pending).toEqual([{ id: "p1", kind: "permission" }])
+  expect(await border.act({ type: "answerRequest", id: "n1", requestId: "p1", answer: "always" })).toMatchObject({ ok: false })
+})

@@ -4,7 +4,7 @@ import { creatorRef } from "./filters"
 import { viaLabel } from "./catalog"
 import { t } from "./i18n"
 
-export type Pending = { id: string; kind: RequestKind; text: string; node?: string; from?: string }
+export type Pending = { id: string; kind: RequestKind; text: string; always?: true; node?: string; from?: string }
 
 export type Subagent = { id: string; title: string; state: AgentState; mood: Mood; activity?: string }
 
@@ -59,8 +59,8 @@ export const sessionOf = (map: MindMap, conversations: Conversations, id: string
     ...(agent && node.schedule ? { schedule: node.schedule } : {}),
     parent: parentNode?.agent ? { id: parentNode.id, title: parentNode.title } : null,
     pending: [
-      ...(agent?.pending ?? []).map((request) => ({ id: request.id, kind: request.kind, text: asked(request.id) })),
-      ...owned.flatMap((other) => (other.agent!.pending ?? []).map((request) => ({ id: request.id, kind: request.kind, text: askedIn(conversations[other.id] ?? [], request.id), node: other.id, from: other.title }))),
+      ...(agent?.pending ?? []).map((request) => ({ id: request.id, kind: request.kind, text: asked(request.id), ...(request.always ? { always: true as const } : {}) })),
+      ...owned.flatMap((other) => (other.agent!.pending ?? []).map((request) => ({ id: request.id, kind: request.kind, text: askedIn(conversations[other.id] ?? [], request.id), ...(request.always ? { always: true as const } : {}), node: other.id, from: other.title }))),
     ],
     messages,
     tasks: agent?.tasks ?? [],
@@ -120,7 +120,7 @@ export const shownText = (message: Message, messages: Message[]): string => {
   if (!message.answerTo) return message.text
   const asked = messages.find((other) => other.request?.id === message.answerTo)
   if (asked?.request?.kind !== "permission") return message.text
-  return message.text === "allow" ? t("session.allowed") : message.text === "deny" ? t("session.denied") : message.text
+  return message.text === "allow" ? t("session.allowed") : message.text === "always" ? t("session.allowedAlways") : message.text === "deny" ? t("session.denied") : message.text
 }
 
 const failureTitle = (name: string): string | undefined =>

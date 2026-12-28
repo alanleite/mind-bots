@@ -6,6 +6,8 @@ import type { Agent, AgentEvent, Applied, HarnessFacts, MapEvent, MapNode, MindM
 
 const fail = (error: string): Applied => ({ ok: false, error })
 
+const isText = (value: unknown): value is string => typeof value === "string" && value !== ""
+
 const done = (map: MindMap, events: MapEvent[]): Applied => ({
   ok: true,
   map: applyMapEvents(map, events),
@@ -51,6 +53,8 @@ export const applyAgentEvent = (map: MindMap, event: AgentEvent): Applied => {
       if (event.owner === "") return fail("owner cannot be empty")
       if (findByAgentRef(map, event.agentRef)) return fail(`agent "${event.agentRef}" already exists`)
       if (event.reasoning === "") return fail("reasoning cannot be empty")
+      if (event.mode !== undefined && !isText(event.mode)) return fail("mode cannot be empty")
+      if (event.modeChoice !== undefined && !isText(event.modeChoice)) return fail("modeChoice cannot be empty")
       if (event.selection !== undefined) {
         const errors = validateSelection(`agent "${event.agentRef}": selection`, event.selection)
         if (errors.length > 0) return fail(errors.join("; "))
@@ -62,6 +66,8 @@ export const applyAgentEvent = (map: MindMap, event: AgentEvent): Applied => {
         model: event.model,
         ...(event.reasoning === undefined ? {} : { reasoning: event.reasoning }),
         ...(event.selection === undefined ? {} : { selection: event.selection }),
+        ...(event.mode === undefined ? {} : { mode: event.mode }),
+        ...(event.modeChoice === undefined ? {} : { modeChoice: event.modeChoice }),
         state: "working",
         contextUsed: 0,
         ...(event.harness === undefined ? {} : { harness: event.harness }),
@@ -109,6 +115,13 @@ export const applyAgentEvent = (map: MindMap, event: AgentEvent): Applied => {
       const { reasoning: _, ...rest } = node.agent
       const agent: Agent = { ...rest, model: event.model, ...(event.reasoning === undefined ? {} : { reasoning: event.reasoning }) }
       return done(map, [{ type: "nodeChanged", id: node.id, changes: { agent } }])
+    }
+    case "agentModeChanged": {
+      const node = findByAgentRef(map, event.agentRef)
+      if (!node || !node.agent) return fail(`agent "${event.agentRef}" does not exist`)
+      if (!isText(event.mode)) return fail("mode cannot be empty")
+      if (node.agent.mode === event.mode) return done(map, [])
+      return done(map, [{ type: "nodeChanged", id: node.id, changes: { agent: { ...node.agent, mode: event.mode } } }])
     }
     case "agentTitleChanged": {
       const node = findByAgentRef(map, event.agentRef)
@@ -160,9 +173,10 @@ export const applyAgentEvent = (map: MindMap, event: AgentEvent): Applied => {
       if (!event.requestId) return fail("requestId cannot be empty")
       if (!isRequestKind(event.kind)) return fail("invalid request kind")
       if (event.text.trim() === "") return fail("the text cannot be empty")
+      if (event.always !== undefined && (event.always !== true || event.kind !== "permission")) return fail("always only applies to a permission, as true")
       const pending = node.agent.pending ?? []
       if (pending.some((r) => r.id === event.requestId)) return fail(`request "${event.requestId}" already exists`)
-      return change(map, event.agentRef, { pending: [...pending, { id: event.requestId, kind: event.kind }] })
+      return change(map, event.agentRef, { pending: [...pending, { id: event.requestId, kind: event.kind, ...(event.always ? { always: true as const } : {}) }] })
     }
     case "agentHistory": {
       if (!findByAgentRef(map, event.agentRef)) return fail(`agent "${event.agentRef}" does not exist`)

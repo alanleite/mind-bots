@@ -492,4 +492,12 @@ test("the state says, per provider, the optional capabilities it offers in this 
   expect(readOnlyState.capabilities).toEqual({ simulated: reading, partial: reading })
   const single = await stateOf({ simulated }, "cap-single")
   expect(single.capabilities).toEqual({ simulated: all })
+  expect(single).not.toHaveProperty("modes")
+  const modes = [{ ref: "ask", title: "Ask" }, { ref: "free", title: "Free", danger: true as const }]
+  const moded = await stateOf({ simulated, partial: { ...partial, modes } }, "cap-modes")
+  expect(moded.capabilities.partial).toContain("modes")
+  expect(moded.capabilities.simulated).not.toContain("modes")
+  expect(moded.modes).toEqual({ partial: modes })
+  const hidden = await stateOf({ partial: readOnly({ ...partial, modes }) }, "cap-modes-reading")
+  expect(hidden).not.toHaveProperty("modes")
 })

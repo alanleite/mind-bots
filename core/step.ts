@@ -90,7 +90,7 @@ const eventConversation = (map: MindMap, event: AgentEvent): ConversationEvent[]
         }),
       ]
     case "agentAsked":
-      return [added(node.id, { from: "agent", text: event.text, request: { id: event.requestId, kind: event.kind } })]
+      return [added(node.id, { from: "agent", text: event.text, request: { id: event.requestId, kind: event.kind, ...(event.always ? { always: true as const } : {}) } })]
     case "agentHistory":
       return [
         {
@@ -171,7 +171,7 @@ export const stepCommandFailure = (state: CoreState, command: Command, reason: s
               agent: {
                 ...agent,
                 ...(agent.activityKind === undefined && agent.state === "waiting_user" ? { activity: command.kind === "permission" ? "waiting for permission" : "waiting for an answer", activityKind: "waiting" as const } : {}),
-                pending: [...(agent.pending ?? []), { id: command.requestId, kind: command.kind }],
+                pending: [...(agent.pending ?? []), { id: command.requestId, kind: command.kind, ...(command.always ? { always: true as const } : {}) }],
               },
             },
           },

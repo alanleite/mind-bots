@@ -333,6 +333,11 @@ export const requestText = (method: string, params: Line): string => {
 const requestLabel = (method: string) =>
   method === "item/tool/requestUserInput" ? "waiting for an answer" : method === "item/commandExecution/requestApproval" ? "waiting for permission: command" : method === "item/fileChange/requestApproval" ? "waiting for permission: files" : "waiting for permission"
 
+export const sessionApproval = (method: string, params: Line): boolean => {
+  if (method === "item/commandExecution/requestApproval") return !Array.isArray(params.availableDecisions) || params.availableDecisions.includes("acceptForSession")
+  return method === "item/fileChange/requestApproval" || method === "item/permissions/requestApproval"
+}
+
 export const requestId = (method: string, raw: number | string, params: Line) =>
   typeof params.itemId === "string" ? `${params.itemId}${typeof params.approvalId === "string" ? `:${params.approvalId}` : ""}` : `${method.split("/")[0]}:${String(raw)}`
 
@@ -344,7 +349,7 @@ export const translateRequest = (state: CodexState, raw: number | string, method
   return {
     state: { ...state, requests: { ...state.requests, [id]: { ref, raw, method, params } } },
     events: [
-      { type: "agentAsked", agentRef: ref, requestId: id, kind, text: requestText(method, params) || requestLabel(method) },
+      { type: "agentAsked", agentRef: ref, requestId: id, kind, text: requestText(method, params) || requestLabel(method), ...(sessionApproval(method, params) ? { always: true as const } : {}) },
       { type: "agentStateChanged", agentRef: ref, state: "waiting_user" },
       { type: "agentActivity", agentRef: ref, activity: requestLabel(method), kind: "waiting" },
     ],
@@ -352,12 +357,14 @@ export const translateRequest = (state: CodexState, raw: number | string, method
 }
 
 export const requestReply = (request: PendingRequest, answer: string): Record<string, unknown> => {
-  const allow = answer === "allow"
-  if (request.method === "item/commandExecution/requestApproval" || request.method === "item/fileChange/requestApproval") return { decision: allow ? "accept" : "decline" }
+  const always = answer === "always" && requestKind(request.method) === "permission"
+  if (always && !sessionApproval(request.method, request.params)) throw new Error("Codex offers no way to always allow this request; allow it once or deny it")
+  const allow = answer === "allow" || always
+  if (request.method === "item/commandExecution/requestApproval" || request.method === "item/fileChange/requestApproval") return { decision: always ? "acceptForSession" : allow ? "accept" : "decline" }
   if (request.method === "item/permissions/requestApproval")
     return {
       permissions: allow ? Object.fromEntries(Object.entries(request.params.permissions ?? {}).filter(([, value]) => value !== null && value !== undefined)) : {},
-      scope: "turn",
+      scope: always ? "session" : "turn",
     }
   if (request.method === "mcpServer/elicitation/request") return { action: allow ? "accept" : "decline", content: null, _meta: null }
   const questions: Line[] = Array.isArray(request.params.questions) ? request.params.questions : []
@@ -367,7 +374,11 @@ export const requestReply = (request: PendingRequest, answer: string): Record<st
 export const pendingMessages = (state: CodexState, ref: string): HarnessMessage[] =>
   Object.entries(state.requests)
     .filter(([, request]) => request.ref === ref)
-    .map(([id, request]) => ({ from: "agent" as const, text: requestText(request.method, request.params) || requestLabel(request.method), request: { id, kind: requestKind(request.method)! } }))
+    .map(([id, request]) => ({
+      from: "agent" as const,
+      text: requestText(request.method, request.params) || requestLabel(request.method),
+      request: { id, kind: requestKind(request.method)!, ...(sessionApproval(request.method, request.params) ? { always: true as const } : {}) },
+    }))
 
 export const historyOf = (turns: Line[], local: LocalFiles = noFiles): HarnessMessage[] =>
   [...turns].reverse().flatMap((turn) =>

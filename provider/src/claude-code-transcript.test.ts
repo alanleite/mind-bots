@@ -2,6 +2,9 @@ import { expect, test } from "bun:test"
 import { join } from "node:path"
 import {
   claudeModels,
+  grantArgs,
+  grantedMode,
+  grantsOf,
   historyOf,
   initialStream,
   initialTail,
@@ -9,6 +12,8 @@ import {
   permissionReply,
   projectDir,
   registryOf,
+  safeSuggestions,
+  sessionPermissions,
   splitRef,
   subagentRef,
   summarize,
@@ -198,4 +203,37 @@ test("a permission request from a subagent goes to the subagent's ref (its agent
     { type: "agentRequestClosed", agentRef: "s1:a9", requestId: "p1" },
     { type: "agentStateChanged", agentRef: "s1:a9", state: "working" },
   ])
+})
+
+test("permission mode in the transcript: the summary takes the last prompt's mode and the tail reports each change once", () => {
+  const prompt = (mode: string, text: string) => ({ type: "user", permissionMode: mode, message: { role: "user", content: text } })
+  expect(summarize([prompt("default", "a"), prompt("acceptEdits", "b")], []).mode).toBe("acceptEdits")
+  const result = translateLines(initialTail({ mode: "default" }), "s1", [prompt("default", "a"), prompt("plan", "b"), prompt("plan", "c")], 200_000)
+  expect(result.events.filter((event) => event.type === "agentModeChanged")).toEqual([{ type: "agentModeChanged", agentRef: "s1", mode: "plan" }])
+  expect(translateStream(initialStream(), "s1", { type: "system", subtype: "status", status: null, permissionMode: "acceptEdits" }).events).toEqual([{ type: "agentModeChanged", agentRef: "s1", mode: "acceptEdits" }])
+})
+
+test("always allow: every suggestion is kept to the session; rules and folders become the flags of the next process, a mode change is reported apart", () => {
+  const suggestions = [
+    { type: "addRules", rules: [{ toolName: "Bash", ruleContent: "mkdir -p d1" }, { toolName: "WebFetch" }], behavior: "allow", destination: "localSettings" },
+    { type: "addDirectories", directories: ["/example/extra"], destination: "session" },
+    { type: "setMode", mode: "acceptEdits", destination: "session" },
+    { type: "addRules", rules: [{ toolName: "Bash", ruleContent: "rm *" }], behavior: "deny", destination: "session" },
+  ]
+  const updates = sessionPermissions(suggestions)
+  expect(updates.every((update) => update.destination === "session")).toBe(true)
+  const grants = grantsOf(updates, { rules: ["Bash(mkdir -p d1)"], dirs: [] })
+  expect(grants).toEqual({ rules: ["Bash(mkdir -p d1)", "WebFetch"], dirs: ["/example/extra"] })
+  expect(grantArgs(grants)).toEqual(["--allowedTools", "Bash(mkdir -p d1)", "WebFetch", "--add-dir", "/example/extra"])
+  expect(grantArgs(undefined)).toEqual([])
+  expect(grantedMode(updates)).toBe("acceptEdits")
+  expect(permissionReply({ tool: "Bash", input: { command: "ls" }, suggestions }, "permission", "always")).toEqual({ behavior: "allow", updatedInput: { command: "ls" }, updatedPermissions: updates })
+})
+
+test("a suggestion to switch to a dangerous mode never reaches always allow", () => {
+  expect(safeSuggestions([{ type: "setMode", mode: "bypassPermissions", destination: "session" }, { type: "setMode", mode: "acceptEdits", destination: "session" }, null, "x"])).toEqual([{ type: "setMode", mode: "acceptEdits", destination: "session" }])
+  const asked = translateStream(initialStream(), "s1", { type: "control_request", request_id: "p1", request: { subtype: "can_use_tool", tool_name: "Bash", input: {}, permission_suggestions: [{ type: "setMode", mode: "bypassPermissions", destination: "session" }] } })
+  expect(asked.events[0]).not.toHaveProperty("always")
+  expect(asked.state.requests.p1).not.toHaveProperty("suggestions")
+  expect(permissionReply({ tool: "AskUserQuestion", input: { questions: [{ question: "Word?" }] } }, "question", "always")).toEqual({ behavior: "allow", updatedInput: { questions: [{ question: "Word?" }], answers: { "Word?": "always" } } })
 })

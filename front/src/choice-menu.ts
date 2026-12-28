@@ -1,4 +1,4 @@
-export type MenuItem = { value: string; label: string; meta?: string; current?: boolean; section?: string }
+export type MenuItem = { value: string; label: string; meta?: string; detail?: string; current?: boolean; section?: string }
 
 export type ChoiceMenu = {
   element: HTMLElement
@@ -143,7 +143,9 @@ export const createChoiceMenu = (deps: {
         row.id = `${prefix}-${index}`
         row.setAttribute("role", "option")
         row.setAttribute("aria-selected", String(item.current === true))
-        row.append(el("span", "s-pop-label", item.label))
+        const label = el("span", "s-pop-label", item.label)
+        if (item.detail) label.append(el("span", "s-pop-detail", item.detail))
+        row.append(label)
         if (item.meta) row.append(el("span", "s-pop-meta", item.meta))
         row.addEventListener("mousedown", (event) => event.preventDefault())
         row.addEventListener("click", () => pick(shown[index]))

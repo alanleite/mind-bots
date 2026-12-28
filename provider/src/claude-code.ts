@@ -9,6 +9,9 @@ import { readLocal, saveFile, type LocalFiles } from "./local-files"
 import {
   claudeModels,
   contextOf,
+  grantArgs,
+  grantedMode,
+  grantsOf,
   historyOf,
   initialStream,
   initialTail,
@@ -19,12 +22,17 @@ import {
   permissionReply,
   projectDir,
   registryOf,
+  sessionPermissions,
   splitRef,
   subagentRef,
   summarize,
   tailOf,
   translateLines,
   translateStream,
+  type Grants,
+  type StreamRequest,
+  bypass,
+  claudeModes,
   type Line,
   type Running,
   type SessionSummary,
@@ -66,7 +74,8 @@ type Entry = { ref: string; parent?: string; path: string; size: number; mtimeMs
 
 type Tail = { path: string; offset: number; rest: string; state: TailState; cwd?: string }
 
-type Run = { proc: Proc; ref: string; stream: StreamState; busy: boolean; ended: boolean; model?: string }
+type Run = { proc: Proc; ref: string; stream: StreamState; busy: boolean; ended: boolean; model?: string; mode?: string; bypassable: boolean }
+
 
 const headBytes = 65_536
 const tailBytes = 262_144
@@ -120,6 +129,10 @@ const userLine = (text: string, files: FileData[] = [], paths: string[] = []) =>
 
 const modelArgs = (model: string | undefined, reasoning: string | undefined) => [...(model ? ["--model", model] : []), ...(reasoning ? ["--effort", reasoning] : [])]
 
+const modeArgs = (mode: string | undefined) => (mode ? ["--permission-mode", mode, ...(mode === bypass ? ["--allow-dangerously-skip-permissions"] : [])] : [])
+
+const modeRequest = (id: string, mode: string) => JSON.stringify({ type: "control_request", request_id: id, request: { subtype: "set_permission_mode", mode } })
+
 export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => {
   const listeners = new Set<(event: ProviderEvent) => void>()
   const spawn = config.spawn ?? spawnClaude(config.bin ?? "claude")
@@ -132,6 +145,9 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
   const entries = new Map<string, Entry>()
   const tails = new Map<string, Tail>()
   const runs = new Map<string, Run>()
+  const grants = new Map<string, Grants>()
+  const modeAsks = new Map<string, string | undefined>()
+  const askedChoice = new Map<string, string | undefined>()
   const renaming = new Set<string>()
   const humans = new Set<string>()
   const mapTexts = new Map<string, string[]>()
@@ -213,6 +229,7 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
       ...(entry.description ?? entry.summary.title ? { title: entry.description ?? entry.summary.title } : {}),
       ...(entry.summary.model !== undefined ? { model: entry.summary.model } : {}),
       ...(entry.summary.reasoning !== undefined ? { reasoning: entry.summary.reasoning } : {}),
+      ...(entry.summary.mode !== undefined && !runs.has(entry.ref) ? { mode: entry.summary.mode } : {}),
       ...(entry.parent !== undefined ? { parentRef: entry.parent, parentFixed: true } : {}),
       ...(cwd !== undefined ? { group: projectGroup(map, cwd).group, folder: cwd } : {}),
       lastActivity: entry.summary.updated ?? entry.mtimeMs,
@@ -354,7 +371,7 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
     const cut = text.lastIndexOf("\n")
     const result = translateLines(tail.state, ref, parseLines(cut < 0 ? "" : text.slice(0, cut)), config.contextWindow, local)
     tails.set(ref, { ...tail, offset: info.size, rest: cut < 0 ? text : text.slice(cut + 1), state: result.state })
-    emit(consumeMapText(ref, result.events))
+    emit(consumeMapText(ref, runs.has(ref) ? result.events.filter((event) => event.type !== "agentModeChanged") : result.events))
     if (result.title !== undefined) emit(titleChanged(target.map(), ref, result.title))
     if (result.ended && !runs.has(ref)) scanReferences(ref)
   }
@@ -462,10 +479,10 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
     emit(open.flatMap(([requestId, request]): ProviderEvent[] => [{ type: "agentRequestClosed", agentRef: request.agent, requestId }, { type: "agentActivity", agentRef: request.agent, activity: why }]))
   }
 
-  const launch = (ref: string, cwd: string, args: string[], model?: string): Run => {
+  const launch = (ref: string, cwd: string, args: string[], model?: string, mode?: string): Run => {
     mkdirSync(local.folders[0]!, { recursive: true })
-    const proc = spawn([...controlArgs, "--add-dir", local.folders[0]!, ...args], cwd)
-    const run: Run = { proc, ref, stream: initialStream(), busy: true, ended: false, ...(model !== undefined ? { model } : {}) }
+    const proc = spawn([...controlArgs, "--add-dir", local.folders[0]!, ...args, ...modeArgs(mode), ...grantArgs(grants.get(ref))], cwd)
+    const run: Run = { proc, ref, stream: initialStream(), busy: true, ended: false, bypassable: mode === bypass, ...(model !== undefined ? { model } : {}), ...(mode !== undefined ? { mode } : {}) }
     runs.set(ref, run)
     void (async () => {
       for await (const raw of proc.lines) {
@@ -487,6 +504,14 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
           emit(translated.events.filter((event) => event.type !== "agentStateChanged"))
           settle(run, cancelled.agent)
         } else emit(message.type === "control_request" ? revived(await routed(run, translated.events)) : translated.events)
+        if (message.type === "control_request" && message.request?.subtype === "can_use_tool" && typeof message.request_id === "string") askedChoice.set(message.request_id, host ? nodeOfSession(host.map(), ref)?.agent?.modeChoice : undefined)
+        if (message.type === "system" && typeof message.permissionMode === "string" && message.permissionMode !== "") run.mode = message.permissionMode
+        if (message.type === "control_response" && typeof message.response?.request_id === "string" && modeAsks.has(message.response.request_id)) {
+          const previous = modeAsks.get(message.response.request_id)
+          modeAsks.delete(message.response.request_id)
+          if (message.response.subtype === "error") run.mode = previous
+        }
+        if (message.type === "control_response" && message.response?.subtype === "error") log(`claude-code: ${ref} refused a control request: ${String(message.response.error ?? "error")}`)
         if (message.type === "result") {
           run.busy = false
           if (message.is_error === true && message.terminal_reason !== "aborted_streaming")
@@ -538,7 +563,27 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
     if (other) throw new Error(`session ${ref} is open in another Claude Code process (pid ${other.pid}${other.via ? `, ${other.via}` : ""}); the map only ${action} sessions it runs itself or that are not open elsewhere`)
   }
 
-  const sendTurn = async (ref: string, text: string, files: FileData[], selection?: ModelSelection) => {
+  const switchMode = (run: Run, mode: string) => {
+    if (run.ended || run.mode === mode || (mode === bypass && !run.bypassable)) return
+    const id = randomUUID()
+    modeAsks.set(id, run.mode)
+    run.proc.write(modeRequest(id, mode))
+    run.mode = mode
+  }
+
+  const remember = (run: Run, request: StreamRequest, requestId: string) => {
+    const updates = sessionPermissions(request.suggestions)
+    grants.set(run.ref, grantsOf(updates, grants.get(run.ref)))
+    const mode = grantedMode(updates)
+    const asked = askedChoice.get(requestId)
+    askedChoice.delete(requestId)
+    if (mode === undefined) return
+    run.mode = mode
+    const node = host ? nodeOfSession(host.map(), run.ref) : undefined
+    if (node?.agent && node.agent.modeChoice !== mode && node.agent.modeChoice === asked) void host!.act({ type: "selectMode", id: node.id, mode })
+  }
+
+  const sendTurn = async (ref: string, text: string, files: FileData[], selection?: ModelSelection, mode?: string) => {
     refuseElsewhere(ref, "sends messages to")
     const line = userLine(text, files, files.filter((file) => !inlineFile(file)).map((file) => saveFile(local.folders[0]!, file)))
     const current = runs.get(ref)
@@ -547,6 +592,7 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
         current.proc.write(JSON.stringify({ type: "control_request", request_id: randomUUID(), request: { subtype: "set_model", model: selection.model } }))
         current.model = selection.model
       }
+      if (mode !== undefined) switchMode(current, mode)
       expect(ref, text)
       current.proc.write(line)
       if (!current.busy) {
@@ -556,7 +602,7 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
     } else {
       const cwd = await sessionCwd(ref)
       expect(ref, text)
-      const run = launch(ref, cwd, ["--resume", ref, ...modelArgs(selection?.model, selection?.reasoning)], selection?.model)
+      const run = launch(ref, cwd, ["--resume", ref, ...modelArgs(selection?.model, selection?.reasoning)], selection?.model, mode)
       run.proc.write(line)
       setState(ref, "working")
     }
@@ -602,7 +648,7 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
         listeners.delete(listener)
       }
     },
-    start: async (request, model, groupKey, reasoning, folder) => {
+    start: async (request, model, groupKey, reasoning, folder, mode) => {
       const group = folder ?? groupKey
       if (group === undefined || !existsSync(group)) throw new Error(`the group's folder does not exist: ${group ?? "(none)"}`)
       const ref = randomUUID()
@@ -620,13 +666,18 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
           ...(reasoning !== undefined ? { reasoning } : {}),
         },
       ])
-      const run = launch(ref, group, ["--session-id", ref, ...modelArgs(model, reasoning)], model)
+      const run = launch(ref, group, ["--session-id", ref, ...modelArgs(model, reasoning)], model, mode)
       run.proc.write(userLine(request))
       return ref
     },
-    send: (ref, text, selection?: ModelSelection) => sendTurn(ref, text, [], selection),
-    attach: (ref, text, files, selection?: ModelSelection) => sendTurn(ref, text, files, selection),
+    send: (ref, text, selection?: ModelSelection, mode?: string) => sendTurn(ref, text, [], selection, mode),
+    attach: (ref, text, files, selection?: ModelSelection, mode?: string) => sendTurn(ref, text, files, selection, mode),
     models: scanModels,
+    modes: claudeModes,
+    setMode: async (ref, mode) => {
+      const run = runs.get(ref)
+      if (run) switchMode(run, mode)
+    },
     reply: async (ref, requestId, kind, answer) => {
       const run = runs.get(splitRef(ref).session)
       const request = run?.stream.requests[requestId]
@@ -638,6 +689,7 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
         ])
         return
       }
+      if (answer === "always" && kind === "permission" && !request.suggestions) throw new Error(`Claude Code offers no way to always allow request ${requestId}; allow it once or deny it`)
       const { [requestId]: _, ...requests } = run.stream.requests
       try {
         run.proc.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: requestId, response: permissionReply(request, kind, answer) } }))
@@ -651,6 +703,7 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
       }
       run.stream = { ...run.stream, requests }
       emit([{ type: "agentRequestClosed", agentRef: request.agent, requestId }])
+      if (answer === "always" && kind === "permission") remember(run, request, requestId)
       settle(run, request.agent)
     },
     interrupt: async (ref) => {
@@ -704,7 +757,7 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
       const asked: HarnessMessage[] = requests.map(([id, request]) => ({
         from: "agent",
         text: request.text,
-        request: { id, kind: request.tool === "AskUserQuestion" ? "question" : "permission" },
+        request: { id, kind: request.tool === "AskUserQuestion" ? "question" : "permission", ...(request.suggestions ? { always: true as const } : {}) },
       }))
       return { messages: [...all.slice(-limit), ...asked], more: all.length > limit }
     },

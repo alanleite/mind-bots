@@ -21,6 +21,7 @@ import { createRefsPanel } from "./refs-panel"
 import { hasReferences, resolvePath } from "./ref-line"
 import { t } from "./i18n"
 import { diverges, filterModels, orderModels, levelLabel, levelsOf, loadAllModels, modelLabel, nextChoice, withModel, type Choice, type ModelInfo } from "./models"
+import { modeChanged, modeInfo, modeList, modeTitle, nextMode, type ModeInfo } from "./modes"
 
 export type SessionModal = {
   open: (id: string, focus?: boolean) => void
@@ -70,7 +71,7 @@ const icons = {
 }
 const taskMarks = { pending: "○", in_progress: "◐", done: "✓" }
 const taskLabel = (status: "pending" | "in_progress" | "done"): string => t(status === "pending" ? "modal.taskPending" : status === "in_progress" ? "modal.taskInProgress" : "modal.taskDone")
-const sessionActions = new Set(["startAgent", "changeFolder", "sendMessage", "answerRequest", "loadConversation", "interruptAgent", "moveAgent", "untrack", "selectModel", "setSchedule", "pauseSchedule", "resumeSchedule", "removeSchedule"])
+const sessionActions = new Set(["startAgent", "changeFolder", "sendMessage", "answerRequest", "loadConversation", "interruptAgent", "moveAgent", "untrack", "selectModel", "selectMode", "setSchedule", "pauseSchedule", "resumeSchedule", "removeSchedule"])
 const shownModels = 50
 const maxLoad = 500
 const firstLoad = 100
@@ -207,6 +208,34 @@ export const createSessionModal = (deps: Deps): SessionModal => {
   }
   const modelPick = pickButton(t("modal.nextModelLabel"))
   const levelPick = pickButton(t("modal.nextLevelLabel"))
+  const modePick = pickButton(t("modal.nextModeLabel"))
+  const choosingMode = new Set<string>()
+  const sessionModes = (): readonly ModeInfo[] => (lastSession?.agent ? modeList(core.modes(), lastSession.agent.provider) : [])
+  const modeName = (mode: ModeInfo) => (mode.danger ? `⚠ ${mode.title}` : mode.title)
+  const modeMenu = createChoiceMenu({
+    label: t("modal.permissionMode"),
+    items: () => {
+      const chosen = lastSession?.agent ? nextMode(lastSession.agent, sessionModes()) : undefined
+      return {
+        items: sessionModes().map((mode) => ({
+          value: mode.ref,
+          label: modeName(mode),
+          ...(mode.description ? { detail: mode.danger ? t("modal.modeDangerMeta", { description: mode.description }) : mode.description } : {}),
+          current: mode.ref === chosen,
+          ...(mode.danger ? { section: t("modal.modeDangerSection") } : {}),
+        })),
+        note: "",
+      }
+    },
+    onPick: (value) => {
+      const id = current
+      const agent = lastSession?.agent
+      if (!id || !agent || choosingMode.has(id) || agent.modeChoice === value) return
+      choosingMode.add(id)
+      if (!dispatch({ type: "selectMode", id, mode: value })) choosingMode.delete(id)
+      refresh()
+    },
+  })
   const composerChoice = (): Choice | null => (lastSession?.agent ? nextChoice(lastSession.agent) : null)
   const select = (choice: Choice) => {
     const id = current
@@ -249,8 +278,8 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     },
   })
   let pickedFor = ""
-  const toggle = (menu: ReturnType<typeof createChoiceMenu>, other: ReturnType<typeof createChoiceMenu>, button: HTMLElement) => {
-    other.close()
+  const toggle = (menu: ReturnType<typeof createChoiceMenu>, others: ReturnType<typeof createChoiceMenu>[], button: HTMLElement) => {
+    others.forEach((other) => other.close())
     if (menu.isOpen()) menu.close()
     else {
       pickedFor = JSON.stringify(composerChoice())
@@ -383,8 +412,9 @@ export const createSessionModal = (deps: Deps): SessionModal => {
       refresh()
     })
   }
-  modelPick.addEventListener("click", () => toggle(modelMenu, levelMenu, modelPick))
-  levelPick.addEventListener("click", () => toggle(levelMenu, modelMenu, levelPick))
+  modelPick.addEventListener("click", () => toggle(modelMenu, [levelMenu, modeMenu], modelPick))
+  levelPick.addEventListener("click", () => toggle(levelMenu, [modelMenu, modeMenu], levelPick))
+  modePick.addEventListener("click", () => toggle(modeMenu, [modelMenu, levelMenu], modePick))
   titles.append(title, meta)
   const actions = el("div", "s-actions")
   const moveButton = el("button", "s-menu-item", t("modal.moveToNode"))
@@ -512,11 +542,11 @@ export const createSessionModal = (deps: Deps): SessionModal => {
   plusWrap.append(plus, kinds)
   const tools = el("div", "s-tools")
   const choices = el("span", "s-choices")
-  choices.append(model, modelPick, levelPick)
+  choices.append(model, modelPick, levelPick, modePick)
   const noFilesNote = el("span", "s-no-files")
   noFilesNote.hidden = true
   tools.append(plusWrap, noFilesNote, el("span", "s-tools-gap"), choices, dictation.button, send)
-  composer.append(picker.list, draft, tools, modelMenu.element, levelMenu.element)
+  composer.append(picker.list, draft, tools, modelMenu.element, levelMenu.element, modeMenu.element)
   const keys = el("div", "s-keys", t("modal.composerKeys"))
   const dock = el("div", "s-dock")
   const viewOnly = el("div", "s-view-only")
@@ -1001,13 +1031,16 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     if (request.kind === "permission") {
       const row = el("div", "s-ask-row")
       const allow = el("button", "s-choice allow", t("modal.allow"))
+      const always = el("button", "s-choice allow always", t("modal.allowAlways"))
+      always.title = t("modal.allowAlwaysTitle")
       const deny = el("button", "s-choice deny", t("modal.deny"))
-      for (const [button, value] of [[allow, "allow"], [deny, "deny"]] as const) {
+      const buttons = [[allow, "allow"], ...(request.always ? [[always, "always"] as const] : []), [deny, "deny"]] as const
+      for (const [button, value] of buttons) {
         button.type = "button"
         button.disabled = sent || !online() || unknown || (lastSession?.agent !== undefined && !can(lastSession.agent.provider, "answerRequest"))
         button.addEventListener("click", () => answer(value))
       }
-      row.append(allow, deny)
+      row.append(...buttons.map(([button]) => button))
       card.append(row)
     } else {
       const form = el("form", "s-ask-row")
@@ -1436,7 +1469,28 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     placeTurns()
   }
 
+  const renderModePick = (session: Session) => {
+    const agent = session.agent
+    const modes = agent ? modeList(core.modes(), agent.provider) : []
+    modePick.hidden = !agent || !core.live || modes.length === 0 || !can(agent.provider, "modes")
+    if (!agent || modePick.hidden) return modeMenu.close()
+    const next = nextMode(agent, modes)
+    const info = modeInfo(modes, next)
+    const moved = modeChanged(agent, modes)
+    const name = info ? modeName(info) : modeTitle(modes, next)
+    pickText(modePick, name, moved)
+    modePick.disabled = !online() || choosingMode.has(session.id)
+    if (modePick.disabled) modeMenu.close()
+    modePick.classList.toggle("next", moved)
+    modePick.classList.toggle("danger", info?.danger === true)
+    const label = `${t("modal.nextModeLabel")}: ${name}${info?.description ? ` — ${info.description}` : ""}`
+    const inUse = moved ? t("modal.modeInUse", { used: modeTitle(modes, agent.mode), next: name }) : ""
+    modePick.title = moved ? inUse : label
+    modePick.setAttribute("aria-label", moved ? `${label}. ${inUse}` : label)
+  }
+
   const renderPicks = (session: Session) => {
+    renderModePick(session)
     const agent = session.agent
     if (agent) ensureModels(agent.provider)
     const models = agent ? listOf(agent.provider) : null
@@ -1611,7 +1665,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
       startProvider = providerNow
       signatures.mode = signature
       const defaults = startDefaults(deps.map()!, ["opencode", "simulated"])
-      const kept = ["role", "provider", "model"].map((name) => start.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${name}"]`)?.value)
+      const kept = ["role", "provider", "model", "mode"].map((name) => start.querySelector<HTMLInputElement | HTMLSelectElement>(`[name="${name}"]`)?.value)
       const sameSession = startFor === session.id
       startFor = session.id
       start.replaceChildren()
@@ -1667,6 +1721,18 @@ export const createSessionModal = (deps: Deps): SessionModal => {
       const row = el("div", "s-fields")
       const go = el("button", "s-primary", t("modal.startAgent"))
       go.type = "submit"
+      const startModes = can(providerNow, "modes") ? modeList(core.modes(), providerNow) : []
+      const modeSelect = el("select", "s-control")
+      modeSelect.name = "mode"
+      startModes.forEach((mode) => {
+        const option = el("option", "", mode.danger ? t("modal.modeDangerOption", { mode: modeName(mode) }) : modeName(mode))
+        option.value = mode.ref
+        if (mode.description) option.title = mode.description
+        modeSelect.append(option)
+      })
+      if (sameSession && sameProvider && kept[3] !== undefined && [...modeSelect.options].some((option) => option.value === kept[3])) modeSelect.value = kept[3]
+      modeSelect.disabled = blocked !== ""
+      const modeFields = startModes.length > 0 ? [field(t("modal.permissionMode"), modeSelect)] : []
       if (listed) {
         const known = (ref: string | undefined) => ref !== undefined && models!.some((info) => info.ref === ref)
         const saved = startChoices.get(startKey(session.id))
@@ -1701,11 +1767,11 @@ export const createSessionModal = (deps: Deps): SessionModal => {
           const now = startChoices.get(startKey(session.id))
           if (now) startChoices.set(startKey(session.id), level.value ? { model: now.model, reasoning: level.value } : { model: now.model })
         })
-        row.append(field(t("modal.role"), role), field(choosing ? t("modal.harness") : t("modal.provider"), provider), wrap, field(t("modal.reasoning"), level))
+        row.append(field(t("modal.role"), role), field(choosing ? t("modal.harness") : t("modal.provider"), provider), wrap, field(t("modal.reasoning"), level), ...modeFields)
         for (const control of [role, provider, pick, level, go]) control.disabled = blocked !== ""
         level.disabled = level.disabled || levels.length === 0
       } else {
-        row.append(field(t("modal.role"), role), field(choosing ? t("modal.harness") : t("modal.provider"), provider), field(t("modal.model"), model))
+        row.append(field(t("modal.role"), role), field(choosing ? t("modal.harness") : t("modal.provider"), provider), field(t("modal.model"), model), ...modeFields)
         for (const control of [role, provider, model, go]) control.disabled = blocked !== ""
       }
       start.append(...(choosing ? [row, projectArea] : [projectArea, row]), list("s-providers", defaults.providers), list("s-models", defaults.models), go, el("div", "s-hint s-start-hint"), untrackButton)
@@ -1797,7 +1863,9 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     if (agent) {
       const used = Math.round(agent.contextUsed * 100)
       const models = listOf(agent.provider)
-      const summary = [used > 0 ? t("modal.sideContext", { n: used }) : null, modelLabel(models, agent.model), agent.reasoning ? levelLabel(agent.reasoning) : null].filter(Boolean).join(" · ")
+      const modes = modeList(core.modes(), agent.provider)
+      const mode = modes.length > 0 ? modeTitle(modes, agent.mode ?? nextMode(agent, modes)) : null
+      const summary = [used > 0 ? t("modal.sideContext", { n: used }) : null, modelLabel(models, agent.model), agent.reasoning ? levelLabel(agent.reasoning) : null, mode].filter(Boolean).join(" · ")
       sideBar.replaceChildren(el("span", "s-side-bar-title", t("modal.sectionSession")), el("span", "s-side-bar-sum", summary))
       sideBar.setAttribute("aria-label", t("modal.sideDetails", { summary }))
     }
@@ -1867,6 +1935,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
       closePopups()
       modelMenu.close()
       levelMenu.close()
+      modeMenu.close()
       startMenu.close()
       folderEdit = null
       groupNote = null
@@ -2011,6 +2080,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     setKinds(false)
     modelMenu.close()
     levelMenu.close()
+    modeMenu.close()
     startMenu.close()
     schedule.close()
   }
@@ -2052,6 +2122,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
       provider: String(data.get("provider") ?? "").trim(),
       model: String(data.get("model") ?? "").trim(),
       ...(String(data.get("reasoning") ?? "") ? { reasoning: String(data.get("reasoning")) } : {}),
+      ...(String(data.get("mode") ?? "") ? { mode: String(data.get("mode")) } : {}),
     })
     if (!ok) starting.delete(node)
     refresh()
@@ -2144,6 +2215,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
   core.onApplied((action, ok) => {
     schedule.applied(action, ok)
     if (action.type === "selectModel") selecting.delete(action.id)
+    if (action.type === "selectMode") choosingMode.delete(action.id)
     if (action.type === "sendMessage") {
       const text = sending.get(action.id)
       if (text === undefined || text !== action.text) return
@@ -2177,6 +2249,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     if (next !== "open") {
       schedule.lost()
       selecting.clear()
+      choosingMode.clear()
       justSent = null
       starting.clear()
       sentAnswers.clear()
@@ -2208,6 +2281,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     }
     if (action.type === "startAgent") starting.delete(action.id)
     if (action.type === "selectModel") selecting.delete(action.id)
+    if (action.type === "selectMode") choosingMode.delete(action.id)
     const provider = action.type === "startAgent" ? action.provider : deps.map()?.nodes[action.id]?.agent?.provider
     if (provider && code === "models-unsupported") {
       modelStates.set(provider, { mode: "unsupported", list: [] })

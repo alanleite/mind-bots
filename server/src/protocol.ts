@@ -1,5 +1,5 @@
 import type { Action, ConversationEvent, Conversations, MapEvent, MindMap } from "../../core/index"
-import type { CatalogPage, CatalogRequest, Check, McpServer, ModelsPage, ModelsRequest, Place, SkillInfo } from "../../provider/src/provider"
+import type { CatalogPage, CatalogRequest, Check, McpServer, ModeInfo, ModelsPage, ModelsRequest, Place, SkillInfo } from "../../provider/src/provider"
 
 export type ClientMessage =
   | { type: "action"; id?: string; action: Action }
@@ -13,7 +13,7 @@ export type ClientMessage =
   | { type: "unwatchConversation"; id: string }
 
 export type ServerMessage =
-  | { type: "state"; map: MindMap; conversations: Conversations; providers: string[]; capabilities: Record<string, string[]>; zone: string }
+  | { type: "state"; map: MindMap; conversations: Conversations; providers: string[]; capabilities: Record<string, string[]>; modes?: Record<string, ModeInfo[]>; zone: string }
   | { type: "mapEvents"; events: MapEvent[] }
   | { type: "conversationEvents"; events: ConversationEvent[] }
   | { type: "refused"; id?: string; error: string; code?: string }

@@ -88,6 +88,7 @@ test("a permission answer shows as Allowed or Denied; a question answer shows as
   const messages = [...conversations.orq, { from: "user" as const, text: "allow", answerTo: "p1" }, { from: "user" as const, text: "curto", answerTo: "q1" }]
   expect(shownText(messages[4], messages)).toBe("Allowed")
   expect(shownText({ from: "user", text: "deny", answerTo: "p1" }, messages)).toBe("Denied")
+  expect(shownText({ from: "user", text: "always", answerTo: "p1" }, messages)).toBe("Always allowed")
   expect(shownText(messages[5], messages)).toBe("curto")
   expect(shownText(messages[0], messages)).toBe("Summarize the article")
 })

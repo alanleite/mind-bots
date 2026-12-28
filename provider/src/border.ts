@@ -3,7 +3,7 @@ import { agentNodeId, chosenAgent, conversationOf, findByAgentRef, folderHome, i
 import type { Action, AgentEvent, AgentRole, Attachment, Command, ConversationEvent, Conversations, CoreState, MapEvent, MindMap, Message, ModelSelection } from "../../core/index"
 import type { FileData, HarnessMessage, ProviderEvent } from "./contract"
 import { providerNodeId, type UnownedSession } from "./sessions"
-import { capabilitiesOf, modelRefusal, modelsPage, type CatalogPage, type CatalogRequest, type Check, type Host, type McpServer, type ModelsPage, type ModelsRequest, type Place, type Provider, type SkillInfo } from "./provider"
+import { capabilitiesOf, modelRefusal, modelsPage, modeRefusal, type CatalogPage, type CatalogRequest, type Check, type Host, type McpServer, type ModeInfo, type ModelsPage, type ModelsRequest, type Place, type Provider, type SkillInfo } from "./provider"
 
 export type Acted = { ok: true; events: MapEvent[]; errors: string[] } | { ok: false; error: string; code?: string }
 
@@ -25,6 +25,7 @@ export type Border = {
   tick: () => Promise<void>
   check: () => Promise<Check>
   capabilities: () => Record<string, string[]>
+  modes: () => Record<string, ModeInfo[]>
   host: Host
 }
 
@@ -34,7 +35,7 @@ export type PartialChange = { id: string; partial: TextPartial | null }
 
 export type FileStore = { put: (file: FileData) => Attachment; get: (ref: string) => Uint8Array | undefined }
 
-type Binding = { nodeId: string; role: AgentRole; selection?: ModelSelection }
+type Binding = { nodeId: string; role: AgentRole; selection?: ModelSelection; modeChoice?: string }
 
 const capabilities: Partial<Record<Command["type"], { method: keyof Provider; label: string }>> = {
   startAgent: { method: "start", label: "starting sessions" },
@@ -82,7 +83,7 @@ export const createBorder = (map: MindMap, providers: Record<string, Provider>, 
     const binding = bindings.get(event.agentRef)
     if (!binding) return event
     bindings.delete(event.agentRef)
-    return { ...event, nodeId: binding.nodeId, role: binding.role, ...(binding.selection ? { selection: binding.selection } : {}) }
+    return { ...event, nodeId: binding.nodeId, role: binding.role, ...(binding.selection ? { selection: binding.selection } : {}), ...(binding.modeChoice ? { modeChoice: binding.modeChoice } : {}) }
   }
 
   const collectors = new Set<{ agentRef: string; messages: Message[] }>()
@@ -201,7 +202,7 @@ export const createBorder = (map: MindMap, providers: Record<string, Provider>, 
         let agentRef: string | undefined
         let failure: unknown
         try {
-          agentRef = await provider.start!(command.request, command.model, command.group, command.reasoning, command.folder)
+          agentRef = await provider.start!(command.request, command.model, command.group, command.reasoning, command.folder, command.mode)
         } catch (error) {
           failure = error
         }
@@ -210,7 +211,7 @@ export const createBorder = (map: MindMap, providers: Record<string, Provider>, 
         const node = state.map.nodes[command.nodeId]
         if (agentRef !== undefined && node !== undefined && node.agent === undefined) {
           const selection = provider.models ? { model: command.model, ...(command.reasoning !== undefined ? { reasoning: command.reasoning } : {}) } : undefined
-          bindings.set(agentRef, { nodeId: command.nodeId, role: command.role, ...(selection ? { selection } : {}) })
+          bindings.set(agentRef, { nodeId: command.nodeId, role: command.role, ...(selection ? { selection } : {}), ...(command.mode !== undefined && provider.modes ? { modeChoice: command.mode } : {}) })
         } else {
           events.forEach((event) => event.type === "agentStarted" && event.parentAgentRef === undefined && event.nodeId === undefined && dropped.add(event.agentRef))
           if (agentRef !== undefined) {
@@ -223,8 +224,10 @@ export const createBorder = (map: MindMap, providers: Record<string, Provider>, 
         return
       }
       case "sendMessage":
-        if (command.attachments?.length) return provider.attach!(command.agentRef, command.text, command.attachments.map(fileOf), command.selection)
-        return provider.send!(command.agentRef, command.text, command.selection)
+        if (command.attachments?.length) return provider.attach!(command.agentRef, command.text, command.attachments.map(fileOf), command.selection, command.mode)
+        return provider.send!(command.agentRef, command.text, command.selection, command.mode)
+      case "setMode":
+        return provider.setMode?.(command.agentRef, command.mode)
       case "answerRequest":
         return provider.reply!(command.agentRef, command.requestId, command.kind, command.answer)
       case "interruptAgent":
@@ -246,8 +249,9 @@ export const createBorder = (map: MindMap, providers: Record<string, Provider>, 
         const chosen = findByAgentRef(state.map, command.agentRef)?.agent?.selection ?? command.selection
         const refusal = chosen && provider.models ? modelRefusal(await provider.models(), command.provider, chosen.model, chosen.reasoning) : undefined
         if (refusal) throw new Error(`the session's model choice is no longer valid: ${refusal.error}; choose another`)
-        if (command.skill !== undefined) return provider.runSkill!(command.agentRef, command.skill, command.text, command.selection)
-        return provider.send!(command.agentRef, command.text!, command.selection)
+        const mode = findByAgentRef(state.map, command.agentRef)?.agent?.modeChoice ?? command.mode
+        if (command.skill !== undefined) return provider.runSkill!(command.agentRef, command.skill, command.text, command.selection, mode)
+        return provider.send!(command.agentRef, command.text!, command.selection, mode)
       }
       case "loadConversation": {
         const history = await provider.load!(command.agentRef, command.limit)
@@ -412,12 +416,22 @@ export const createBorder = (map: MindMap, providers: Record<string, Provider>, 
       const refusal = await scheduleCheck(action)
       if (refusal) return refusal
     }
+    if (action.type === "selectMode") {
+      const first = stepAction(state, action)
+      if (!first.ok) return first
+      const name = state.map.nodes[action.id]!.agent!.provider
+      const refusal = Object.hasOwn(providers, name) ? modeRefusal(providers[name]!.modes, name, action.mode) : undefined
+      if (refusal) return { ok: false, ...refusal }
+    }
     if (action.type === "startAgent") {
       const first = stepAction(state, action)
       if (!first.ok) return first
       for (const command of first.commands) {
-        const refusal = (await groupRefusal(command)) ?? (command.type === "startAgent" ? await modelCheck(command.provider, command.model, command.reasoning, false) : undefined)
-        if (refusal) return refusal
+        const refusal =
+          (await groupRefusal(command)) ??
+          (command.type === "startAgent" ? await modelCheck(command.provider, command.model, command.reasoning, false) : undefined) ??
+          (command.type === "startAgent" && command.mode !== undefined && Object.hasOwn(providers, command.provider) ? modeRefusal(providers[command.provider]!.modes, command.provider, command.mode) : undefined)
+        if (refusal) return "ok" in refusal ? refusal : { ok: false, ...refusal }
       }
     }
     const result = stepAction(state, action, clock?.())
@@ -547,6 +561,7 @@ export const createBorder = (map: MindMap, providers: Record<string, Provider>, 
       return { fixed, issues, ...(fresh.length > 0 ? { unowned: fresh } : {}) }
     },
     capabilities: () => Object.fromEntries(Object.entries(providers).map(([name, provider]) => [name, capabilitiesOf(provider)])),
+    modes: () => Object.fromEntries(Object.entries(providers).flatMap(([name, provider]) => (provider.modes ? [[name, provider.modes]] : []))),
     host,
   }
 }

@@ -1,12 +1,14 @@
 import type { ServerWebSocket } from "bun"
 import type { MindMap } from "../../core/index"
 import type { Border, FileStore } from "../../provider/src/border"
-import type { Check } from "../../provider/src/provider"
+import type { Check, ModeInfo } from "../../provider/src/provider"
 import { handleFiles } from "./files"
 import type { ClientMessage, ServerMessage } from "./protocol"
 import type { Store } from "./store"
 
 const partialIntervalMs = 100
+
+const modesOf = (modes: Record<string, ModeInfo[]>): { modes?: Record<string, ModeInfo[]> } => (Object.keys(modes).length > 0 ? { modes } : {})
 
 export type RunningServer = { port: number; stop: () => Promise<void>; check: (reason: string) => Promise<Check> }
 
@@ -211,7 +213,7 @@ export const startServer = (options: {
       open: (client) => {
         clients.add(client)
         const { map, conversations } = border.state()
-        send(client, { type: "state", map, conversations, providers: options.providers ?? (options.provider ? [options.provider] : []), capabilities: border.capabilities(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+        send(client, { type: "state", map, conversations, providers: options.providers ?? (options.provider ? [options.provider] : []), capabilities: border.capabilities(), ...modesOf(border.modes()), zone: Intl.DateTimeFormat().resolvedOptions().timeZone })
       },
       close: (client) => {
         clients.delete(client)

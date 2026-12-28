@@ -2,7 +2,7 @@ import type { AgentRef, ProviderEvent, RequestKind } from "./contract"
 import { promptFiles } from "./opencode-files"
 import type { Provider } from "./provider"
 import { parseSse } from "./sse"
-import { formAnswer, initialState, startRoot, translate, type RawEvent, type Translation } from "./translate"
+import { formAnswer, initialState, permissionDecision, startRoot, translate, type RawEvent, type Translation } from "./translate"
 
 export type OpenCodeConfig = {
   baseUrl: string
@@ -112,7 +112,7 @@ export const createOpenCodeProvider = (config: OpenCodeConfig): Provider => {
     reply: async (agent, requestId, kind: RequestKind, answer) => {
       ensureOwn(agent)
       if (kind === "permission") {
-        await call("POST", `/api/session/${agent}/permission/${requestId}/reply`, { decision: answer === "allow" ? "once" : "reject" })
+        await call("POST", `/api/session/${agent}/permission/${requestId}/reply`, { decision: permissionDecision(answer) })
         return
       }
       const keys = state.forms[requestId]

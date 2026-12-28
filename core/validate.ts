@@ -114,6 +114,7 @@ const validatePending = (where: string, pending: unknown): string[] => {
     if (!isString(request.id) || request.id === "")
       errors.push(`${where}: agent.pending[${index}].id must be non-empty text`)
     if (!isRequestKind(request.kind)) errors.push(`${where}: agent.pending[${index}].kind invalid`)
+    if (request.always !== undefined && (request.always !== true || request.kind !== "permission")) errors.push(`${where}: agent.pending[${index}].always only applies to a permission, as true`)
     if (seen.has(request.id)) errors.push(`${where}: agent.pending[${index}].id repeated`)
     seen.add(request.id)
   })
@@ -139,6 +140,8 @@ const validateAgent = (where: string, agent: unknown): string[] => {
   if (agent.activityKind !== undefined && !isActivityKind(agent.activityKind)) errors.push(`${where}: agent.activityKind invalid`)
   if (agent.reasoning !== undefined && (!isString(agent.reasoning) || agent.reasoning === "")) errors.push(`${where}: agent.reasoning must be non-empty text`)
   if (agent.selection !== undefined) errors.push(...validateSelection(`${where}: agent.selection`, agent.selection))
+  for (const key of ["mode", "modeChoice"])
+    if (agent[key] !== undefined && (!isString(agent[key]) || agent[key] === "")) errors.push(`${where}: agent.${key} must be non-empty text`)
   return errors
 }
 
@@ -312,7 +315,7 @@ const validateMessage = (where: string, message: unknown): string[] => {
   if (message.from === "tool" && message.tool === undefined) errors.push(`${where}: a tool message needs the tool`)
   if (message.request !== undefined) {
     const request = message.request
-    if (!isObject(request) || !isString(request.id) || request.id === "" || !isRequestKind(request.kind))
+    if (!isObject(request) || !isString(request.id) || request.id === "" || !isRequestKind(request.kind) || (request.always !== undefined && (request.always !== true || request.kind !== "permission")))
       errors.push(`${where}: request invalid`)
   }
   return errors
@@ -351,9 +354,10 @@ const ACTION_STRINGS: Record<string, { required: string[]; optional: string[] }>
   removeGroupColor: { required: ["id"], optional: [] },
   addReference: { required: ["id"], optional: [] },
   removeReference: { required: ["id"], optional: ["target"] },
-  startAgent: { required: ["id", "role", "provider", "model"], optional: ["reasoning", "group", "folder"] },
+  startAgent: { required: ["id", "role", "provider", "model"], optional: ["reasoning", "mode", "group", "folder"] },
   changeFolder: { required: ["id", "folder"], optional: ["group"] },
   selectModel: { required: ["id", "model"], optional: ["reasoning"] },
+  selectMode: { required: ["id", "mode"], optional: [] },
   sendMessage: { required: ["id", "text"], optional: [] },
   answerRequest: { required: ["id", "requestId", "answer"], optional: [] },
   interruptAgent: { required: ["id"], optional: [] },

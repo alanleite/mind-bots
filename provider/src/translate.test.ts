@@ -95,7 +95,7 @@ test("a recorded permission request becomes waiting_user and goes back to workin
     activity(r, "date", "command"),
     state(r, "waiting_user"),
     activity(r, "waiting for permission: shell", "waiting"),
-    { type: "agentAsked", agentRef: r, requestId: "per_000000000001FIXTURE0000001", kind: "permission", text: "shell date -u +%Y" },
+    { type: "agentAsked", agentRef: r, requestId: "per_000000000001FIXTURE0000001", kind: "permission", text: "shell date -u +%Y", always: true },
   ])
   expect(events.slice(9)).toEqual([
     { type: "agentRequestClosed", agentRef: r, requestId: "per_000000000001FIXTURE0000001" },

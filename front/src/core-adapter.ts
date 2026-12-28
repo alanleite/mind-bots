@@ -4,6 +4,7 @@ import type { ModelsRequest, ModelsResult } from "./models"
 import type { SkillsResult } from "./schedule"
 import type { McpResult } from "./harness-lists"
 import type { FolderResult } from "./folders"
+import type { Modes } from "./modes"
 import { applyAction, validateMap, withSides, type Action, type Conversations, type MapEvent, type MindMap } from "./core"
 
 export type Status = "connecting" | "open" | "reconnecting"
@@ -25,6 +26,7 @@ export type Core = {
   catalog: (request: CatalogRequest, provider?: string) => Promise<CatalogResult>
   providers: () => string[]
   capabilities: () => Capabilities
+  modes: () => Modes
   zone: () => string | null
   onUnowned: (listener: (sessions: Unowned[]) => void) => void
   models: (request: ModelsRequest, provider?: string) => Promise<ModelsResult>
@@ -62,6 +64,7 @@ export const createCore = (initial: unknown): Core => {
     onPartial: () => {},
     providers: () => [],
     capabilities: () => null,
+    modes: () => ({}),
     zone: () => null,
     catalog: async () => ({ ok: false, error: t("coreAdapter.noServerNoSessions") }),
     models: async () => ({ ok: false, error: t("coreAdapter.noServerNoHarness"), code: "models-unsupported" }),
