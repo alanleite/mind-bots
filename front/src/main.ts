@@ -23,6 +23,7 @@ import { draftAction, draftOf, overlayDraft, settleEdit, type Draft } from "./dr
 import { createCore, type Core, type Status } from "./core-adapter"
 import { pastedTargets, shownTitle, urlOf } from "./link"
 import { resolvePath } from "./ref-line"
+import { linkTarget } from "./markdown"
 import { dropActions, findDrop, type Drop } from "./drop"
 import { active, applyFilters, isSilent, parseFilters, withoutArchived, type Filtered, type Filters, type Tally, type Toggle } from "./filters"
 import { agentHeight, balancedRoom, bends, breakLines, branchPath, branchShape, depthOf, layoutSides, rootStroke, strokeOf, type Box, type Size } from "./layout"
@@ -655,12 +656,14 @@ const textOf = (node: MapNode): string => (editing?.id === node.id ? editing.dra
 
 const linkOf = (node: MapNode): string | null => (view.virtual[node.id] || editing?.id === node.id ? null : (node.link ?? urlOf(node.title)))
 
-const isWeb = (link: string): boolean => /^(https?:\/\/|mailto:)\S+$/i.test(link)
+const isWeb = (link: string): boolean => /^(https?:\/\/|mailto:)/i.test(link)
 
 const linkPath = (id: string, link: string): string => {
+  const target = linkTarget(link)
+  if (target?.type !== "path") return link
   let node: MapNode | undefined = map?.nodes[id]
   while (node && folderOf(node) === undefined) node = node.parent === null ? undefined : map?.nodes[node.parent]
-  return resolvePath(link, folderOf(node))
+  return resolvePath(target.path, folderOf(node))
 }
 
 const openLink = (id: string) => {
@@ -1298,8 +1301,12 @@ const bindArea = (area: HTMLTextAreaElement, id: string) => {
   area.addEventListener("paste", (event) => {
     const pasted = (event.clipboardData?.getData("text/plain") ?? "").trim()
     if (area.selectionStart === area.selectionEnd || !isWeb(pasted) || !isLink(pasted)) return
-    event.preventDefault()
-    core.dispatch({ type: "setLink", id, link: pasted })
+    if (editing?.id === id && editing.fresh) {
+      if (editing.draft.trim() === "") return
+      event.preventDefault()
+      commitEdit()
+    } else event.preventDefault()
+    if (!map?.nodes[id] || !core.dispatch({ type: "setLink", id, link: pasted })) return
     showToast(t("main.linkSet"))
   })
   area.addEventListener("blur", () => {
@@ -2439,6 +2446,7 @@ const buildLink = () => {
     }
   })
   root.dataset.kind = "link"
+  root.dataset.for = picker?.id ?? ""
   scaler.append(root)
   pickerEl = root
 }
