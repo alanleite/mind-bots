@@ -476,6 +476,8 @@ export const en = {
   "remoteCore.refusedByServer": "Refused by the server: {error}",
   "robot.helpersMany": "{n} subagents working",
   "robot.helpersOne": "{n} subagent working",
+  "robot.needsMany": "{n} subagents need you",
+  "robot.needsOne": "{n} subagent needs you",
   "sample.alertRule": "Alert rule: warn on storms",
   "sample.app": "Weather app",
   "sample.deliverOnline": "Ship live forecasts",

@@ -42,6 +42,8 @@ test("the delegating robot carries the number of helpers working; the state text
   const labels = { working: "Working", waiting_user: "Waiting for you", idle: "Idle", done: "Done", failed: "Failed" }
   expect(stateText("idle", 2, labels)).toBe("Idle · 2 subagents working")
   expect(stateText("idle", 1, labels)).toBe("Idle · 1 subagent working")
+  expect(stateText("working", 0, labels, 1)).toBe(`${labels.working} · 1 subagent needs you`)
+  expect(stateText("idle", 2, labels, 3)).toBe("Idle · 2 subagents working · 3 subagents need you")
   expect(stateText("idle", 0, labels)).toBe("Idle")
   expect(stateText("waiting_user", 2, labels)).toBe("Waiting for you")
   expect(helpersText(3)).toBe("3 subagents working")

@@ -478,6 +478,8 @@ export const pt: Record<keyof typeof en, string> = {
   "remoteCore.refusedByServer": "Recusado pelo servidor: {error}",
   "robot.helpersMany": "{n} subagentes trabalhando",
   "robot.helpersOne": "{n} subagente trabalhando",
+  "robot.needsMany": "{n} subagentes precisam de você",
+  "robot.needsOne": "{n} subagente precisa de você",
   "sample.alertRule": "Regra de alerta: avisar sobre tempestades",
   "sample.app": "App de clima",
   "sample.deliverOnline": "Entregar previsões ao vivo",

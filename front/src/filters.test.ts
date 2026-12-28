@@ -55,7 +55,8 @@ const map: MindMap = {
 
 test("dynamically created ones go in a Subagents section of the owning session, with those from lower levels in the section of their own owner", () => {
   const result = applyFilters(map, defaultFilters, now, none)
-  for (const id of ["s1", "s2", "s3"]) expect(result.map.nodes[id].parent).toBe(sectionId("lead"))
+  for (const id of ["s1", "s3"]) expect(result.map.nodes[id].parent).toBe(sectionId("lead"))
+  expect(result.map.nodes.s2.parent).toBe("lead")
   expect(result.map.nodes.s31.parent).toBe(sectionId("s3"))
   expect(result.map.nodes[sectionId("lead")]).toMatchObject({ parent: "lead", title: "Subagents" })
   expect(result.map.nodes[sectionId("s3")].parent).toBe("s3")
@@ -153,7 +154,7 @@ test("option off live: what finishes leaves, what starts appears; the rest does 
 
 test("option on does not change: section with everyone inside, active and inactive", () => {
   const on = applyFilters(map, defaultFilters, now, none)
-  for (const id of ["s1", "s2", "s3"]) expect(on.map.nodes[id].parent).toBe(sectionId("lead"))
+  for (const id of ["s1", "s3"]) expect(on.map.nodes[id].parent).toBe(sectionId("lead"))
   expect(on.map.nodes.s31.parent).toBe(sectionId("s3"))
   expect(on.hidden.dynamic).toBe(0)
 })
@@ -305,4 +306,19 @@ test("a real node with a section's id does not become a cycle; the option off do
   expect(applyFilters(noted, defaultFilters, now, none).map.nodes["subs:velha"]).toBeDefined()
   const quietNote: MindMap = { ...silentMap, nodes: { ...silentMap.nodes, "subs:nova": node("subs:nova", "nova") } }
   expect(applyFilters(quietNote, defaultFilters, now, none).map.nodes["subs:nova"]).toBeDefined()
+})
+
+test("a subagent waiting for you leaves the collapsed section and sits right before it under its owner, still counted; the owner says how many need it", () => {
+  const result = applyFilters(map, defaultFilters, now, none)
+  expect(result.map.nodes.s2.parent).toBe("lead")
+  expect(result.map.nodes.s2.order).toBeLessThan(result.map.nodes[sectionId("lead")].order)
+  expect(result.alerts.lead).toEqual({ total: 4, working: 1, needs: 1 })
+  expect(result.waiting).toEqual({ lead: 1 })
+  const deeper: MindMap = { ...map, nodes: { ...map.nodes, s3: { ...map.nodes.s3, agent: sub("s3", "lead", "idle") }, s31: { ...map.nodes.s31, agent: sub("s31", "s3", "waiting_user") } } }
+  const reach = (result: ReturnType<typeof applyFilters>, id: string): string[] => (id === "root" ? ["root"] : [...reach(result, result.map.nodes[id]!.parent!), id])
+  const nested = applyFilters(deeper, defaultFilters, now, none)
+  expect(nested.waiting).toEqual({ lead: 2, s3: 1 })
+  expect(reach(nested, "s31")).toEqual(["root", "proj", "lead", "s3", "s31"])
+  const hidden = applyFilters(deeper, { ...defaultFilters, dynamic: false }, now, none)
+  expect(reach(hidden, "s31")).toEqual(["root", "proj", "lead", "s3", "s31"])
 })

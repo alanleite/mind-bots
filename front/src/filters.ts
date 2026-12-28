@@ -24,6 +24,7 @@ export type Filtered = {
   silent: Record<string, Toggle>
   moved: ReadonlySet<string>
   hidden: { dynamic: number; old: number; silent: number }
+  waiting: Record<string, number>
 }
 
 const sectionPrefix = "subs:"
@@ -56,6 +57,8 @@ export const parseFilters = (raw: string | null): Filters => {
 
 export const needsUser = (agent: Agent | undefined): boolean =>
   agent !== undefined && (agent.state === "waiting_user" || agent.state === "failed" || (agent.pending?.length ?? 0) > 0)
+
+export const asksUser = (agent: Agent | undefined): boolean => agent !== undefined && (agent.state === "waiting_user" || (agent.pending?.length ?? 0) > 0)
 
 const busy = (node: MapNode): boolean => node.agent !== undefined && (node.agent.state === "working" || needsUser(node.agent))
 
@@ -123,11 +126,25 @@ const donosOf = (map: MindMap, kids: Kids): Record<string, string> => {
   return dono
 }
 
+const exposed = (map: MindMap, dono: Record<string, string>): Set<string> => {
+  const out = new Set<string>()
+  for (const id of Object.keys(dono)) {
+    if (!asksUser(map.nodes[id].agent)) continue
+    for (let at: string | null = id; at !== null && dono[at] !== undefined && !out.has(at); at = map.nodes[at].parent) out.add(at)
+  }
+  return out
+}
+
 const sectioned = (map: MindMap, kids: Kids, dono: Record<string, string>): MindMap => {
   const nodes: Record<string, MapNode> = { ...map.nodes }
+  const out = exposed(map, dono)
   for (const [id, owner] of Object.entries(dono)) {
     const sid = sectionId(owner)
     const order = Math.max(0, ...(kids[owner] ?? []).filter((kid) => dono[kid.id] === undefined).map((kid) => kid.order)) + 1
+    if (out.has(id)) {
+      if (map.nodes[id].parent === owner) nodes[id] = { ...map.nodes[id], order: order - 0.5 + map.nodes[id].order / 1e6 }
+      continue
+    }
     nodes[sid] ??= { id: sid, parent: owner, order, title: t("filters.subagents") }
     nodes[id] = { ...map.nodes[id], parent: sid }
     delete nodes[id].side
@@ -135,22 +152,24 @@ const sectioned = (map: MindMap, kids: Kids, dono: Record<string, string>): Mind
   return { ...map, nodes }
 }
 
-const tallies = (kids: Kids, dono: Record<string, string>): Record<string, Tally> => {
+const tallies = (map: MindMap, dono: Record<string, string>): Record<string, Tally> => {
+  const members: Record<string, string[]> = Object.create(null)
+  for (const [id, owner] of Object.entries(dono)) (members[owner] ??= []).push(id)
   const memo: Record<string, Tally> = Object.create(null)
-  const count = (sid: string): Tally =>
-    (memo[sid] ??= (kids[sid] ?? []).reduce<Tally>(
-      (sum, member) => {
-        const inner = kids[member.id]?.find((kid) => kid.id === sectionId(member.id))
-        const below = inner ? count(inner.id) : { total: 0, working: 0, needs: 0 }
+  const count = (owner: string): Tally =>
+    (memo[sectionId(owner)] ??= (members[owner] ?? []).reduce<Tally>(
+      (sum, id) => {
+        const member = map.nodes[id].agent
+        const below = members[id] ? count(id) : { total: 0, working: 0, needs: 0 }
         return {
           total: sum.total + 1 + below.total,
-          working: sum.working + (member.agent?.state === "working" && !needsUser(member.agent) ? 1 : 0) + below.working,
-          needs: sum.needs + (needsUser(member.agent) ? 1 : 0) + below.needs,
+          working: sum.working + (member?.state === "working" && !needsUser(member) ? 1 : 0) + below.working,
+          needs: sum.needs + (needsUser(member) ? 1 : 0) + below.needs,
         }
       },
       { total: 0, working: 0, needs: 0 },
     ))
-  for (const owner of new Set(Object.values(dono))) count(sectionId(owner))
+  for (const owner of Object.keys(members)) count(owner)
   return memo
 }
 
@@ -164,6 +183,7 @@ const onlyActive = (full: MindMap, kids: Kids, dono: Record<string, string>, sec
   for (const [id, node] of Object.entries(full.nodes)) {
     if (sections[id] !== undefined) continue
     if (dono[id] === undefined) nodes[id] = node
+    else if (!isSectionId(node.parent ?? "")) nodes[id] = node.parent === dono[id] ? { ...node, order: node.order + 0.5 } : node
     else if (!lively(node)) hidden += 1
     else nodes[id] = { ...node, parent: dono[id], order: full.nodes[node.parent!].order + (kids[node.parent!] ?? []).indexOf(node) }
   }
@@ -179,6 +199,25 @@ const forgotten = (real: MindMap, tree: MindMap, kids: Kids, dono: Record<string
   return below.slice(1).every((child) => sections[child.id] !== undefined || (dono[child.id] !== undefined && (child.references?.length ?? 0) === 0))
 }
 
+const waitingOf = (map: MindMap): Record<string, number> => {
+  const byRef = new Map<string, string>()
+  for (const node of Object.values(map.nodes)) if (node.agent) byRef.set(node.agent.ref, node.id)
+  const counts: Record<string, number> = Object.create(null)
+  for (const node of Object.values(map.nodes)) {
+    if (!asksUser(node.agent)) continue
+    const seen = new Set([node.id])
+    for (let ref = creatorRef(node.agent!); ref !== undefined; ) {
+      const id = byRef.get(ref)
+      if (id === undefined || seen.has(id)) break
+      seen.add(id)
+      counts[id] = (counts[id] ?? 0) + 1
+      const owner = map.nodes[id].agent
+      ref = owner ? creatorRef(owner) : undefined
+    }
+  }
+  return counts
+}
+
 export const withoutArchived = (map: MindMap): MindMap => {
   if (!Object.values(map.nodes).some((node) => node.archived)) return map
   const gone: Record<string, boolean> = Object.create(null)
@@ -192,7 +231,8 @@ export const applyFilters = (whole: MindMap, filters: Filters, now: number, over
   const dono = donosOf(real, realKids)
   const full = Object.keys(dono).length ? sectioned(real, realKids, dono) : real
   const fullKids = Object.keys(dono).length ? kidsOf(full) : realKids
-  const allSections = tallies(fullKids, dono)
+  const allSections = tallies(real, dono)
+  const waiting = waitingOf(real)
   const alerts: Record<string, Tally> = Object.create(null)
   for (const [sid, tally] of Object.entries(allSections)) alerts[sectionOwner(sid)] = tally
   const hidden = { dynamic: 0, old: 0, silent: 0 }
@@ -254,7 +294,7 @@ export const applyFilters = (whole: MindMap, filters: Filters, now: number, over
   visit(tree.rootId)
   const moved = new Set(Object.keys(dono).filter((id) => tree.nodes[id] && !removed.has(id)))
   const visibleSections: Record<string, Tally> = Object.assign(Object.create(null), Object.fromEntries(Object.entries(sections).filter(([sid]) => tree.nodes[sid] && !removed.has(sid))))
-  if (removed.size === 0 && tree === real) return { map: real, donos: dono, sections: visibleSections, alerts, old, silent, moved, hidden }
+  if (removed.size === 0 && tree === real) return { map: real, donos: dono, sections: visibleSections, alerts, old, silent, moved, hidden, waiting }
   const map = removed.size === 0 ? tree : { ...tree, nodes: Object.fromEntries(Object.entries(tree.nodes).filter(([id]) => !removed.has(id))) }
-  return { map, donos: dono, sections: visibleSections, alerts, old, silent, moved, hidden }
+  return { map, donos: dono, sections: visibleSections, alerts, old, silent, moved, hidden, waiting }
 }

@@ -13,8 +13,12 @@ export const helpersOf = (alerts: Record<string, Tally>, id: string): number => 
 
 export const helpersText = (count: number): string => count === 1 ? t("robot.helpersOne", { n: count }) : t("robot.helpersMany", { n: count })
 
-export const stateText = (state: AgentState, helpers: number, labels: Record<AgentState, string>): string =>
-  state === "idle" && helpers > 0 ? `${labels.idle} · ${helpersText(helpers)}` : labels[state]
+export const waitingText = (count: number): string => count === 1 ? t("robot.needsOne", { n: count }) : t("robot.needsMany", { n: count })
+
+export const stateText = (state: AgentState, helpers: number, labels: Record<AgentState, string>, waiting = 0): string => {
+  const base = state === "idle" && helpers > 0 ? `${labels.idle} · ${helpersText(helpers)}` : labels[state]
+  return waiting > 0 ? `${base} · ${waitingText(waiting)}` : base
+}
 
 const filled = new Set<Mood>(["waiting_user", "failed", "done"])
 

@@ -48,6 +48,7 @@ type Deps = {
   showNode: (id: string) => void
   hiddenSessions: (id: string) => number
   helpers: (id: string) => number
+  waiting: (id: string) => number
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = ""): HTMLElementTagNameMap[K] => {
@@ -962,7 +963,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
       const role = roleLabel(agent.role, deps.roles)
       const used = Math.round(agent.contextUsed * 100)
       const tired = moodOf(agent) === "tired"
-      const state = stateText(agent.state, helpers, deps.states)
+      const state = stateText(agent.state, helpers, deps.states, deps.waiting(session.id))
       ctx.replaceChildren(robotIcon(agent.state, moodOf(agent, helpers), helpers), document.createTextNode(used > 0 ? `${state} · ${used}%` : state))
       ctx.title = tired ? t("modal.contextNearlyFull") : ""
       ctxFill.style.width = `${Math.min(100, Math.max(0, agent.contextUsed * 100))}%`

@@ -279,6 +279,7 @@ const modal = createSessionModal({
     render(false)
   },
   helpers: (id) => (map ? helpersOf(filterMap(map).alerts, id) : 0),
+  waiting: (id) => (map ? (filterMap(map).waiting[id] ?? 0) : 0),
   hiddenSessions: (id) => {
     if (!map?.nodes[id]) return 0
     const below = (from: string): string[] => childrenOf(map!, from).flatMap((child) => [child.id, ...below(child.id)])
@@ -624,7 +625,7 @@ const resetToggles = () => {
   oldToggles.clear()
   silentToggles.clear()
 }
-let filtered: Filtered = { map: { rootId: "", nodes: {} }, donos: {}, sections: {}, alerts: {}, old: {}, silent: {}, moved: new Set(), hidden: { dynamic: 0, old: 0, silent: 0 } }
+let filtered: Filtered = { map: { rootId: "", nodes: {} }, donos: {}, sections: {}, alerts: {}, old: {}, silent: {}, moved: new Set(), hidden: { dynamic: 0, old: 0, silent: 0 }, waiting: {} }
 const dynamicShown = (): boolean => filters.dynamic || peek.dynamic
 const filterMap = (real: MindMap): Filtered =>
   applyFilters(
@@ -755,7 +756,7 @@ const typeOf = (id: string): string => {
   return variant === "section" ? "t-group" : `t-${variant}`
 }
 
-const compact = (node: MapNode): boolean => node.agent !== undefined && (node.agent.state === "idle" || node.agent.state === "done")
+const compact = (node: MapNode): boolean => node.agent !== undefined && (node.agent.state === "idle" || node.agent.state === "done") && (filtered.waiting[node.id] ?? 0) === 0
 
 type Handles = { left: number | null; right: number | null }
 
@@ -1019,9 +1020,11 @@ const createRec = (id: string): Rec => {
 
 const helping = (id: string): number => helpersOf(filtered.alerts, id)
 
-const headOf = (agent: Agent, helpers = 0): string => {
+const waitingFor = (id: string): number => filtered.waiting[id] ?? 0
+
+const headOf = (agent: Agent, helpers = 0, waiting = 0): string => {
   const role = roleLabel(agent.role, roles)
-  const state = stateText(agent.state, helpers, states)
+  const state = stateText(agent.state, helpers, states, waiting)
   return role ? `${role} · ${state}` : state
 }
 
@@ -1035,7 +1038,7 @@ const buildAgent = (node: MapNode): HTMLElement => {
   const box = el("div", `agent st-${agent.state}`)
   box.style.height = `${agentHeight(agent)}px`
   const head = el("div", "line head")
-  head.append(el("span", `dot ${agent.state}`), document.createTextNode(headOf(agent, helping(node.id))))
+  head.append(el("span", `dot ${agent.state}`), document.createTextNode(headOf(agent, helping(node.id), waitingFor(node.id))))
   box.append(head, el("div", "line model", detailOf(agent)))
   const tasks = agent.tasks ?? []
   if (tasks.length) {
@@ -1185,8 +1188,8 @@ const syncRec = (rec: Rec, node: MapNode) => {
     rec.state.dataset.mood = moodSig
     rec.state.firstElementChild!.innerHTML = agent ? robotSvg(moodOf(agent, helpers), helpers) : ""
   }
-  rec.state.title = agent ? t("main.stateTitle", { head: headOf(agent, helpers), tired: moodOf(agent) === "tired" ? t("main.stateTired") : "" }) : ""
-  rec.row.title = agent && compact(node) ? `${headOf(agent, helpers)} · ${detailOf(agent)}` : ""
+  rec.state.title = agent ? t("main.stateTitle", { head: headOf(agent, helpers, waitingFor(id)), tired: moodOf(agent) === "tired" ? t("main.stateTired") : "" }) : ""
+  rec.row.title = agent && compact(node) ? `${headOf(agent, helpers, waitingFor(id))} · ${detailOf(agent)}` : ""
   const goLabel = selected === id && !virtual ? openLabel(id) : ""
   const tintable = !virtual && map !== null && dotShown(map, id)
   rec.tint.style.display = tintable ? "" : "none"
@@ -1255,7 +1258,7 @@ const syncRec = (rec: Rec, node: MapNode) => {
   }
 
   const small = compact(node)
-  const sig = node.agent && !small ? `agent|${helping(id)}|${JSON.stringify(node.agent)}` : "none"
+  const sig = node.agent && !small ? `agent|${helping(id)}|${waitingFor(id)}|${JSON.stringify(node.agent)}` : "none"
   if (rec.sig !== sig) {
     rec.extra.replaceChildren(...(node.agent && !small ? [buildAgent(node)] : []))
     rec.sig = sig
