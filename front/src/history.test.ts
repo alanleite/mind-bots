@@ -38,6 +38,16 @@ test("creating, editing title and icon return to what they were", () => {
   expect(outline(roundTrip(base, [{ type: "removeIcon", id: "hourly" }]).undone)).toEqual(outline(base))
 })
 
+test("adding, changing and removing a node's link undo back to what it was, the title untouched", () => {
+  const added = roundTrip(base, [{ type: "setLink", id: "alerts", link: "https://example.org/rules" }])
+  expect(added.changed.nodes.alerts!.link).toBe("https://example.org/rules")
+  expect(outline(added.undone)).toEqual(outline(base))
+  const linked = apply(base, [{ type: "setLink", id: "alerts", link: "docs/rules.md" }])
+  expect(outline(roundTrip(linked, [{ type: "setLink", id: "alerts", link: "https://example.org" }]).undone)).toEqual(outline(linked))
+  expect(outline(roundTrip(linked, [{ type: "removeLink", id: "alerts" }]).undone)).toEqual(outline(linked))
+  expect(outline(roundTrip(linked, [{ type: "removeNode", id: "alerts" }]).undone)).toEqual(outline(linked))
+})
+
 test("renaming the node created for a session is a request to the harness and leaves no undo step", () => {
   const session: MindMap = {
     ...base,

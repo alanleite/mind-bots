@@ -4,6 +4,7 @@ export type Undo =
   | { type: "remove"; id: string }
   | { type: "title"; id: string; title: string; expected: string }
   | { type: "icon"; id: string; icon: string | null; expected: string | null }
+  | { type: "link"; id: string; link: string | null; expected: string | null }
   | { type: "color"; id: string; color: GroupColor | null; expected: GroupColor | null }
   | { type: "followed"; id: string; followed: boolean }
   | { type: "archived"; id: string; archived: boolean }
@@ -40,6 +41,11 @@ const undoOf = (map: MindMap, action: Action, after: MindMap): Undo | null => {
     case "removeIcon":
       return map.nodes[action.id]
         ? { type: "icon", id: action.id, icon: map.nodes[action.id].icon ?? null, expected: after.nodes[action.id].icon ?? null }
+        : null
+    case "setLink":
+    case "removeLink":
+      return map.nodes[action.id] && (map.nodes[action.id].link ?? null) !== (after.nodes[action.id].link ?? null)
+        ? { type: "link", id: action.id, link: map.nodes[action.id].link ?? null, expected: after.nodes[action.id].link ?? null }
         : null
     case "setGroupColor":
     case "removeGroupColor":
@@ -165,6 +171,12 @@ const planItem = (map: MindMap, item: Undo): Action[] => {
       if (item.icon !== null) return [{ type: "setIcon", id: item.id, icon: item.icon }]
       return node.icon === undefined ? [] : [{ type: "removeIcon", id: item.id }]
     }
+    case "link": {
+      const node = map.nodes[item.id]
+      if (!node || (node.link ?? null) !== item.expected) return []
+      if (item.link !== null) return [{ type: "setLink", id: item.id, link: item.link }]
+      return node.link === undefined ? [] : [{ type: "removeLink", id: item.id }]
+    }
     case "color": {
       const node = map.nodes[item.id]
       if (!node || (node.color ?? null) !== item.expected) return []
@@ -219,6 +231,7 @@ const planItem = (map: MindMap, item: Undo): Action[] => {
             ...(node.followed ? { followed: true as const } : {}),
           },
           ...(node.icon !== undefined ? [{ type: "setIcon" as const, id: node.id, icon: node.icon }] : []),
+          ...(node.link !== undefined ? [{ type: "setLink" as const, id: node.id, link: node.link }] : []),
           ...(node.color !== undefined ? [{ type: "setGroupColor" as const, id: node.id, color: node.color }] : []),
           ...(node.references ?? []).map((reference): Action => ({ type: "addReference", id: node.id, reference })),
         ])

@@ -2,7 +2,7 @@ import { agentNodeId, childrenOf, findByAgentRef, folderOf, followMoves, isSelfO
 import { applyMapEvents } from "./events"
 import { chosenAgent, nextSelection } from "./issues"
 import { sessionMaterial, userReference, withoutReference } from "./references"
-import { invalidActionFields, isAgentRole, isEmoji, onlyAttachments, validateAttachments, validateReference, GROUP_COLORS, isGroupColor } from "./validate"
+import { invalidActionFields, isAgentRole, isEmoji, isLink, linkLimit, onlyAttachments, validateAttachments, validateReference, GROUP_COLORS, isGroupColor } from "./validate"
 import { applyScheduleAction, isScheduleAction } from "./schedule"
 import type { Action, Agent, Applied, Command, MapEvent, MapNode, MindMap } from "./types"
 
@@ -100,6 +100,19 @@ export const applyAction = (map: MindMap, action: Action, now?: number): Applied
       if (!node) return fail(`node "${action.id}" does not exist`)
       if (node.icon === undefined) return done(map, [])
       return done(map, [{ type: "nodeChanged", id: action.id, changes: { icon: null } }])
+    }
+    case "setLink": {
+      const node = getNode(map.nodes, action.id)
+      if (!node) return fail(`node "${action.id}" does not exist`)
+      if (!isLink(action.link)) return fail(`link must be one line of text, up to ${linkLimit} characters`)
+      if (node.link === action.link) return done(map, [])
+      return done(map, [{ type: "nodeChanged", id: action.id, changes: { link: action.link } }])
+    }
+    case "removeLink": {
+      const node = getNode(map.nodes, action.id)
+      if (!node) return fail(`node "${action.id}" does not exist`)
+      if (node.link === undefined) return done(map, [])
+      return done(map, [{ type: "nodeChanged", id: action.id, changes: { link: null } }])
     }
     case "setGroupColor":
     case "removeGroupColor": {

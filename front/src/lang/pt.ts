@@ -672,4 +672,12 @@ export const pt: Record<keyof typeof en, string> = {
   "modal.nextTag": "próxima",
   "modal.sideContext": "Contexto {n}%",
   "modal.sideDetails": "Detalhes da sessão: {summary}",
+  "main.menuLink": "Vincular…",
+  "main.menuEditLink": "Editar link…",
+  "main.menuRemoveLink": "Remover link",
+  "main.linkPlaceholder": "URL ou caminho de arquivo",
+  "main.linkFoot": "↵ salva · Esc cancela · vazio remove",
+  "main.linkPathTitle": "Arquivo: {path}",
+  "main.linkSet": "Link definido neste nó",
+  "main.linkInvalid": "Um link é uma linha, até 2048 caracteres",
 }

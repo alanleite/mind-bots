@@ -78,6 +78,7 @@ export type MapNode = {
   order: number
   title: string
   icon?: string
+  link?: string
   references?: Reference[]
   dismissedReferences?: string[]
   moreReferences?: number
@@ -112,6 +113,8 @@ export type Action =
   | { type: "removeNode"; id: string }
   | { type: "setIcon"; id: string; icon: string }
   | { type: "removeIcon"; id: string }
+  | { type: "setLink"; id: string; link: string }
+  | { type: "removeLink"; id: string }
   | { type: "addReference"; id: string; reference: Reference }
   | { type: "removeReference"; id: string; index: number; target?: string }
   | { type: "startAgent"; id: string; role: AgentRole; provider: string; model: string; reasoning?: string; group?: string; folder?: string }
@@ -171,6 +174,7 @@ export type AgentEvent =
 
 export type NodeChanges = Partial<Pick<MapNode, "title" | "references" | "folder" | "dismissedReferences" | "moreReferences" | "dismissedSessions">> & {
   icon?: string | null
+  link?: string | null
   color?: GroupColor | null
   followed?: true | null
   archived?: true | null

@@ -20,8 +20,9 @@ export const applyMapEvent = (map: MindMap, event: MapEvent): MindMap => {
     case "nodeChanged": {
       const node = getNode(map.nodes, event.id)
       if (!node) return map
-      const { icon, color, followed, agent, schedule, archived, ...rest } = event.changes
-      const { agent: previous, color: hue, followed: watching, schedule: planned, archived: stored, ...plain } = tidy({ ...node, ...rest })
+      const { icon, link, color, followed, agent, schedule, archived, ...rest } = event.changes
+      const { agent: previous, color: hue, followed: watching, schedule: planned, archived: stored, link: linked, ...plain } = tidy({ ...node, ...rest })
+      const pointed = link === null ? undefined : (link ?? linked)
       const kept = agent === null ? undefined : (agent ?? previous)
       const painted = color === null ? undefined : (color ?? hue)
       const watched = followed === null ? undefined : (followed ?? watching)
@@ -34,6 +35,7 @@ export const applyMapEvent = (map: MindMap, event: MapEvent): MindMap => {
         ...(watched === undefined ? {} : { followed: watched }),
         ...(timed === undefined ? {} : { schedule: timed }),
         ...(shelved === undefined ? {} : { archived: shelved }),
+        ...(pointed === undefined ? {} : { link: pointed }),
       }
       if (icon === undefined) return withNode(map, merged)
       if (icon === null) {

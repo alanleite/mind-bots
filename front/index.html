@@ -315,6 +315,8 @@
   .picker .foot { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--faint-2); }
   .picker .remove { border: 0; background: transparent; color: var(--fail-ink); font: 12px system-ui, sans-serif; cursor: pointer; padding: 3px 6px; border-radius: 6px; }
   .picker .remove:hover { background: var(--fail-soft); }
+  .picker.linkfield { width: 320px; }
+  .picker.linkfield .foot { margin-top: 6px; }
 
   #banner { position: fixed; top: calc(12px + env(safe-area-inset-top, 0px)); left: calc((100% - var(--panel-open, 0px)) / 2); transform: translateX(-50%); z-index: 60; max-width: 90vw; padding: 8px 18px; border-radius: 999px;
     background: var(--ink); color: var(--surface); font: 600 13px/18px system-ui, sans-serif; text-align: center; pointer-events: none; }

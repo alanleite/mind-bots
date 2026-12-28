@@ -142,6 +142,29 @@ describe("applyAction", () => {
     expect(act(removed.map, { type: "removeIcon", id: "ideas" }).events).toEqual([])
   })
 
+  test("setLink gives a node a URL or a path without touching its title; removeLink removes it; repeating emits no event", () => {
+    const first = act(base(), { type: "setLink", id: "ideas", link: "https://example.org/a b" })
+    expect(first.events).toEqual([{ type: "nodeChanged", id: "ideas", changes: { link: "https://example.org/a b" } }])
+    expect(first.map.nodes.ideas!.title).toBe(base().nodes.ideas!.title)
+    expect(act(first.map, { type: "setLink", id: "ideas", link: "https://example.org/a b" }).events).toEqual([])
+    const path = act(first.map, { type: "setLink", id: "ideas", link: "../notes/Plan Q3.md" })
+    expect(path.map.nodes.ideas!.link).toBe("../notes/Plan Q3.md")
+    const removed = act(path.map, { type: "removeLink", id: "ideas" })
+    expect(removed.events).toEqual([{ type: "nodeChanged", id: "ideas", changes: { link: null } }])
+    expect("link" in removed.map.nodes.ideas!).toBe(false)
+    expect(act(removed.map, { type: "removeLink", id: "ideas" }).events).toEqual([])
+  })
+
+  test("setLink refuses empty, multi-line, padded or oversized links and a nonexistent node; validateMap validates link", () => {
+    const m = base()
+    for (const link of ["", " ", "a\nb", " https://a.b", "x".repeat(2049)]) expect(applyAction(m, { type: "setLink", id: "ideas", link }).ok).toBe(false)
+    expect(applyAction(m, { type: "setLink", id: "nothing", link: "https://a.b" }).ok).toBe(false)
+    expect(applyAction(m, { type: "setLink", id: "ideas", link: 3 } as never).ok).toBe(false)
+    const stored = { ...m, nodes: { ...m.nodes, ideas: { ...m.nodes.ideas!, link: "a\nb" } } }
+    expect(validateMap(stored).ok).toBe(false)
+    expect(validateMap({ ...m, nodes: { ...m.nodes, ideas: { ...m.nodes.ideas!, link: "docs/a.md" } } }).ok).toBe(true)
+  })
+
   test("setIcon refuses text, several emojis and a nonexistent node; validateMap validates icon", () => {
     const m = base()
     expect(applyAction(m, { type: "setIcon", id: "ideas", icon: "a" }).ok).toBe(false)

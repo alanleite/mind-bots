@@ -670,4 +670,12 @@ export const en = {
   "modal.nextTag": "next",
   "modal.sideContext": "Context {n}%",
   "modal.sideDetails": "Session details: {summary}",
+  "main.menuLink": "Link…",
+  "main.menuEditLink": "Edit link…",
+  "main.menuRemoveLink": "Remove link",
+  "main.linkPlaceholder": "URL or file path",
+  "main.linkFoot": "↵ save · Esc cancel · empty removes",
+  "main.linkPathTitle": "File: {path}",
+  "main.linkSet": "Link set on this node",
+  "main.linkInvalid": "A link is one line, up to 2048 characters",
 }

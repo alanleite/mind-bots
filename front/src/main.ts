@@ -6,6 +6,7 @@ import {
   childrenOf,
   GROUP_COLORS,
   isEmoji,
+  isLink,
   folderOf,
   type Action,
   type Agent,
@@ -21,6 +22,7 @@ import {
 import { draftAction, draftOf, overlayDraft, settleEdit, type Draft } from "./draft"
 import { createCore, type Core, type Status } from "./core-adapter"
 import { pastedTargets, shownTitle, urlOf } from "./link"
+import { resolvePath } from "./ref-line"
 import { dropActions, findDrop, type Drop } from "./drop"
 import { active, applyFilters, isSilent, parseFilters, withoutArchived, type Filtered, type Filters, type Tally, type Toggle } from "./filters"
 import { agentHeight, balancedRoom, bends, breakLines, branchPath, branchShape, depthOf, layoutSides, rootStroke, strokeOf, type Box, type Size } from "./layout"
@@ -188,7 +190,7 @@ const newId = (): string => {
 
 type Editing = { id: string; draft: string; fresh: boolean }
 type Drag = { id: string; sx: number; sy: number; active: boolean; ghost: HTMLElement | null; drop: Drop | null }
-type Picker = { id: string; index: number; kind: "icon" | "color" }
+type Picker = { id: string; index: number; kind: "icon" | "color" | "link" }
 type Rec = {
   root: HTMLElement
   row: HTMLElement
@@ -651,7 +653,23 @@ const placeholder = t("main.placeholder")
 
 const textOf = (node: MapNode): string => (editing?.id === node.id ? editing.draft : shownTitle(node.title))
 
-const linkOf = (node: MapNode): string | null => (view.virtual[node.id] || editing?.id === node.id ? null : urlOf(node.title))
+const linkOf = (node: MapNode): string | null => (view.virtual[node.id] || editing?.id === node.id ? null : (node.link ?? urlOf(node.title)))
+
+const isWeb = (link: string): boolean => /^(https?:\/\/|mailto:)\S+$/i.test(link)
+
+const linkPath = (id: string, link: string): string => {
+  let node: MapNode | undefined = map?.nodes[id]
+  while (node && folderOf(node) === undefined) node = node.parent === null ? undefined : map?.nodes[node.parent]
+  return resolvePath(link, folderOf(node))
+}
+
+const openLink = (id: string) => {
+  const node = map?.nodes[id]
+  const link = node ? (node.link ?? urlOf(node.title)) : null
+  if (!link) return
+  if (isWeb(link)) openUrl(link)
+  else showToast(linkPath(id, link))
+}
 
 const openUrl = (url: string) => window.open(url, "_blank", "noopener,noreferrer")
 
@@ -917,8 +935,7 @@ const createRec = (id: string): Rec => {
   })
   link.addEventListener("click", (event) => {
     event.stopPropagation()
-    const url = map?.nodes[id] ? urlOf(map.nodes[id].title) : null
-    if (url) openUrl(url)
+    openLink(id)
   })
   clock.addEventListener("pointerdown", (event) => {
     clockPointer = event.pointerType
@@ -1117,7 +1134,7 @@ const syncRec = (rec: Rec, node: MapNode) => {
   const url = linkOf(node)
   rec.link.style.display = url ? "" : "none"
   if (url) {
-    rec.link.title = t("main.linkTitle", { url })
+    rec.link.title = isWeb(url) ? t("main.linkTitle", { url }) : t("main.linkPathTitle", { path: linkPath(id, url) })
     rec.link.setAttribute("aria-label", rec.link.title)
   }
   rec.chip.style.display = chipText ? "" : "none"
@@ -1272,7 +1289,18 @@ const bindArea = (area: HTMLTextAreaElement, id: string) => {
       event.preventDefault()
       commitEdit()
       openLook(id, event.shiftKey)
+    } else if (mod && event.key.toLowerCase() === "k") {
+      event.preventDefault()
+      commitEdit()
+      openLinkField(id)
     }
+  })
+  area.addEventListener("paste", (event) => {
+    const pasted = (event.clipboardData?.getData("text/plain") ?? "").trim()
+    if (area.selectionStart === area.selectionEnd || !isWeb(pasted) || !isLink(pasted)) return
+    event.preventDefault()
+    core.dispatch({ type: "setLink", id, link: pasted })
+    showToast(t("main.linkSet"))
   })
   area.addEventListener("blur", () => {
     if (editing?.id === id) commitEdit()
@@ -1570,7 +1598,7 @@ const render = (animate = true) => {
     pickerEl.remove()
     pickerEl = null
   }
-  if (picker && !pickerEl) (picker.kind === "color" ? buildColors : buildPicker)()
+  if (picker && !pickerEl) (picker.kind === "color" ? buildColors : picker.kind === "link" ? buildLink : buildPicker)()
   if (pickerEl) pickerSize = { w: pickerEl.offsetWidth, h: pickerEl.offsetHeight }
 
   const placed = layoutSides(view.map, sizeOf, rootSideOf)
@@ -2056,8 +2084,10 @@ const menuItems = (id: string): MenuItem[] => {
   if (archivable(map, id)) items.push({ label: t("main.menuArchive"), hint: "", run: () => archive(id) })
   if (colorable(map, id)) items.push({ label: t("main.menuColor"), hint: "⇧⌘E", run: () => openColors(id) })
   items.push({ label: t("main.menuIcon"), hint: "⌘E", run: () => openPicker(id) })
-  const url = urlOf(node.title)
-  if (url) items.push({ label: t("main.menuOpenLink"), hint: "", run: () => openUrl(url) })
+  const url = linkOf(node)
+  if (url) items.push({ label: t("main.menuOpenLink"), hint: "", run: () => openLink(id) })
+  if (isRealId(id)) items.push({ label: node.link ? t("main.menuEditLink") : t("main.menuLink"), hint: "⌘K", run: () => openLinkField(id) })
+  if (node.link !== undefined) items.push({ label: t("main.menuRemoveLink"), hint: "", run: () => core.dispatch({ type: "removeLink", id }) })
   items.push({ label: t("main.menuEditTitle"), hint: "F2", run: () => startEdit(id, "all") })
   if (view.expandable.has(id)) items.push({ label: view.hidden[id] ? t("main.menuExpand") : t("main.menuCollapse"), hint: t("main.keySpace"), run: () => toggle(id) })
   return items
@@ -2354,6 +2384,63 @@ const openPicker = (id: string) => {
   needReveal = true
   render()
   pickerEl?.querySelector("input")?.focus({ preventScroll: true })
+}
+
+const openLinkField = (id: string) => {
+  if (!isRealId(id) || !map?.nodes[id]) return
+  commitEdit()
+  selected = id
+  picker = { id, index: 0, kind: "link" }
+  needReveal = true
+  render()
+  const input = pickerEl?.querySelector("input")
+  input?.focus({ preventScroll: true })
+  input?.select()
+}
+
+const applyLink = (value: string) => {
+  if (!picker) return
+  const id = picker.id
+  const link = value.trim()
+  if (link !== "" && !isLink(link)) {
+    showToast(t("main.linkInvalid"))
+    return
+  }
+  picker = null
+  const node = map?.nodes[id]
+  if (link === "") {
+    if (node?.link !== undefined) core.dispatch({ type: "removeLink", id })
+  } else core.dispatch({ type: "setLink", id, link })
+  render()
+}
+
+const buildLink = () => {
+  const root = el("div", "picker linkfield")
+  const input = document.createElement("input")
+  input.placeholder = t("main.linkPlaceholder")
+  input.spellcheck = false
+  input.autocapitalize = "off"
+  input.setAttribute("aria-label", t("main.linkPlaceholder"))
+  input.value = picker ? (map?.nodes[picker.id]?.link ?? "") : ""
+  const foot = el("div", "foot")
+  const remove = el("button", "remove", t("main.menuRemoveLink"))
+  remove.hidden = input.value === ""
+  remove.addEventListener("click", () => applyLink(""))
+  foot.append(el("span", "", t("main.linkFoot")), remove)
+  root.append(input, foot)
+  input.addEventListener("keydown", (event) => {
+    if (event.isComposing) return
+    if (event.key === "Enter") {
+      event.preventDefault()
+      applyLink(input.value)
+    } else if (event.key === "Escape") {
+      event.preventDefault()
+      closePicker()
+    }
+  })
+  root.dataset.kind = "link"
+  scaler.append(root)
+  pickerEl = root
 }
 
 const applyIcon = (icon: string | null) => {
@@ -2972,6 +3059,11 @@ document.addEventListener("keydown", (event) => {
   if (mod && key === "e") {
     event.preventDefault()
     if (selected) openLook(selected, event.shiftKey)
+    return
+  }
+  if (mod && key === "k") {
+    event.preventDefault()
+    if (selected) openLinkField(selected)
     return
   }
   if (mod && event.key === "Enter") {

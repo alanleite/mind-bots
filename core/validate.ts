@@ -160,6 +160,7 @@ const validateNode = (id: string, node: unknown): string[] => {
     errors.push(`${where}: order must be a finite number`)
   if (!isString(node.title)) errors.push(`${where}: title must be text`)
   if (node.icon !== undefined && !isEmoji(node.icon)) errors.push(`${where}: icon must be a single emoji`)
+  if (node.link !== undefined && !isLink(node.link)) errors.push(`${where}: link must be one line of text, up to ${linkLimit} characters`)
   if (node.side !== undefined && !isSide(node.side)) errors.push(`${where}: side must be "left" or "right"`)
   if (node.folder !== undefined && (!isString(node.folder) || node.folder === "")) errors.push(`${where}: folder must be non-empty text`)
   if (node.followed !== undefined && node.followed !== true) errors.push(`${where}: followed must be true`)
@@ -333,6 +334,10 @@ export const validateState = (input: unknown): StateValidation => {
   return { ok: true, state: { map: validated.map, conversations: input.conversations as Conversations } }
 }
 
+export const linkLimit = 2048
+
+export const isLink = (value: unknown): value is string => typeof value === "string" && value.trim() !== "" && value === value.trim() && value.length <= linkLimit && !/[\r\n]/.test(value)
+
 const ACTION_STRINGS: Record<string, { required: string[]; optional: string[] }> = {
   createNode: { required: ["id", "parent", "title"], optional: ["after", "side", "folder"] },
   editTitle: { required: ["id", "title"], optional: [] },
@@ -340,6 +345,8 @@ const ACTION_STRINGS: Record<string, { required: string[]; optional: string[] }>
   removeNode: { required: ["id"], optional: [] },
   setIcon: { required: ["id", "icon"], optional: [] },
   removeIcon: { required: ["id"], optional: [] },
+  setLink: { required: ["id", "link"], optional: [] },
+  removeLink: { required: ["id"], optional: [] },
   setGroupColor: { required: ["id", "color"], optional: [] },
   removeGroupColor: { required: ["id"], optional: [] },
   addReference: { required: ["id"], optional: [] },
