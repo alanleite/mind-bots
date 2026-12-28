@@ -774,7 +774,15 @@ test("a subagent's state follows the task notification of its owner, even before
   await until(() => state(SUB) === "failed")
   expect(border.conversation(`agent:${A}`).at(-1)).toEqual({ from: "system", text: 'Subagent "Name the largest planet" failed · 2 tools · 4s', harnessId: "n-failed" })
   expect(border.conversation(`agent:${A}`).some((message) => message.from === "user" && message.text.includes("task-notification"))).toBe(false)
-  appendFileSync(join(project, A, "subagents", `agent-${SUB}.jsonl`), `${JSON.stringify({ type: "user", isSidechain: true, timestamp: "2026-03-25T09:01:40.000Z", message: { role: "user", content: "try again" } })}\n`)
+  const subFile = join(project, A, "subagents", `agent-${SUB}.jsonl`)
+  appendFileSync(subFile, `${JSON.stringify({ type: "user", isSidechain: true, isMeta: true, origin: { kind: "task-notification" }, timestamp: "2026-03-25T09:01:35.000Z", message: { role: "user", content: "[SYSTEM NOTIFICATION - NOT USER INPUT]\n\n<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command \"Sleep\" completed (exit code 0)</summary>\n</task-notification>" } })}\n`)
+  await until(() => border.conversation(`agent:${A}:${SUB}`).some((message) => message.text === 'Background command "Sleep" completed (exit code 0)'))
+  expect(state(SUB)).toBe("failed")
+  appendFileSync(subFile, [
+    JSON.stringify({ type: "user", isSidechain: true, timestamp: "2026-03-25T09:01:40.000Z", message: { role: "user", content: "try again" } }),
+    JSON.stringify({ type: "assistant", isSidechain: true, timestamp: "2026-03-25T09:01:41.000Z", message: { id: "m-again", model: "example-small-1", content: [{ type: "text", text: "trying" }] } }),
+    "",
+  ].join("\n"))
   await until(() => state(SUB) === "working")
   appendFileSync(owner, notice(SUB, "completed", 50, "n-done"))
   await until(() => state(SUB) === "done")

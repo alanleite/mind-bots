@@ -11,6 +11,7 @@ import {
   claudeModels,
   contextOf,
   endsIn,
+  laterEnds,
   grantArgs,
   grantSettings,
   grantsOf,
@@ -296,9 +297,9 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
     const { session, agent } = splitRef(entry.ref)
     if (entry.parent === undefined || agent === undefined) return undefined
     const found = [...taskEnds.entries()].flatMap(([ref, ends]) => (splitRef(ref).session === session && ends[agent] ? [ends[agent]!] : []))
-    const end = found.reduce<TaskEnd | undefined>((newest, item) => (newest === undefined || (Number.isNaN(newest.at) ? -Infinity : newest.at) < item.at ? item : newest), undefined)
+    const end = found.reduce<Record<string, TaskEnd>>((ends, item) => laterEnds(ends, { [agent]: item }), {})[agent]
     if (!end) return undefined
-    return { state: end.status === "failed" ? "failed" : "done", resumed: entry.summary.updated !== undefined && !Number.isNaN(end.at) && entry.summary.updated > end.at }
+    return { state: end.status === "failed" ? "failed" : "done", resumed: entry.summary.replied !== undefined && !Number.isNaN(end.at) && entry.summary.replied > end.at }
   }
 
   const over = (entry: Entry) => {
@@ -324,17 +325,17 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
     return endOf(entry)?.state ?? "done"
   }
 
-  const readEnds = async (ref: string, path: string, size: number) => {
-    const text = await readText(path, 0, size).catch(() => "")
+  const readEnds = async (ref: string, path: string) => {
+    const text = await readText(path, 0).catch(() => "")
     const lines = parseLines(text.split("\n").filter((line) => line.includes("task-notification")).join("\n"))
-    taskEnds.set(ref, { ...endsIn(lines), ...taskEnds.get(ref) })
+    taskEnds.set(ref, laterEnds(taskEnds.get(ref) ?? {}, endsIn(lines)))
     syncSubagents(splitRef(ref).session)
   }
 
   const follow = (entry: Entry, fromStart = false) => {
     if (tails.has(entry.ref)) return
     tails.set(entry.ref, { path: entry.path, offset: fromStart ? 0 : entry.size, rest: "", state: initialTail(entry.summary), ...(cwdOf(entry) !== undefined ? { cwd: cwdOf(entry) } : {}) })
-    if (!fromStart) void queue(() => readEnds(entry.ref, entry.path, entry.size))
+    if (!fromStart) void queue(() => readEnds(entry.ref, entry.path))
   }
 
   const existing = (target: string) => {
@@ -451,8 +452,9 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
     tails.set(ref, { ...tail, offset: info.size, rest: cut < 0 ? text : text.slice(cut + 1), state: result.state })
     emit(consumeMapText(ref, calm(ref, runs.has(ref) ? result.events.filter((event) => event.type !== "agentModeChanged") : result.events)))
     if (result.title !== undefined) emit(titleChanged(target.map(), ref, result.title))
+    if (offset === 0) taskEnds.delete(ref)
     if (Object.keys(ended).length > 0) {
-      taskEnds.set(ref, { ...taskEnds.get(ref), ...ended })
+      taskEnds.set(ref, laterEnds(taskEnds.get(ref) ?? {}, ended))
       syncSubagents(splitRef(ref).session)
     }
     if (result.ended && !runs.has(ref)) scanReferences(ref)

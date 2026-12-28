@@ -18,6 +18,7 @@ export type SessionSummary = {
   reasoning?: string
   mode?: string
   tokens?: number
+  replied?: number
 }
 
 export type PendingTool = { name: string; kind: ActivityKind; input: Record<string, any> }
@@ -127,7 +128,12 @@ const field = (text: string, tag: string): string | undefined => {
   if (open < 0) return undefined
   const from = open + tag.length + 2
   const close = text.indexOf(`</${tag}>`, from)
-  return close < 0 ? undefined : unescaped(text.slice(from, close)).trim()
+  return close < 0 ? undefined : text.slice(from, close).trim()
+}
+
+const escapedField = (text: string, tag: string) => {
+  const raw = field(text, tag)
+  return raw === undefined ? undefined : unescaped(raw)
 }
 
 const wrapped =
@@ -149,7 +155,8 @@ const wrapped =
 
 const notification = (text: string) => {
   const trimmed = text.trim()
-  return trimmed.startsWith("<task-notification>") && trimmed.endsWith("</task-notification>")
+  const close = "</task-notification>"
+  return trimmed.startsWith("<task-notification>") && trimmed.indexOf(close) === trimmed.length - close.length && trimmed.indexOf("<task-notification>", 1) < 0
 }
 const noise = wrapped(["system-reminder", "local-command-caveat", "user-prompt-submit-hook"])
 const slashCommand = wrapped(["command-name", "command-message", "command-args"])
@@ -180,17 +187,18 @@ const count = (text: string, tag: string) => {
 }
 
 export const taskNote = (text: string, at = Number.NaN): { text: string; task?: TaskEnd } => {
-  const status = field(text, "status") ?? ""
-  const summary = (field(text, "summary") ?? "").replace(/\s+/g, " ").trim()
+  const status = escapedField(text, "status") ?? ""
+  const summary = (escapedField(text, "summary") ?? "").replace(/\s+/g, " ").trim()
   const agent = /^Agent "(.+?)"(?= |$)/.exec(summary)
-  const ending = endings[status] ?? (status !== "" ? status : "finished")
+  const known = Object.hasOwn(endings, status)
+  const ending = known ? endings[status]! : status !== "" ? status : "finished"
   const head = agent ? `Subagent "${agent[1]}" ${ending}` : summary !== "" ? clip(summary, 160) : `Background task ${ending}`
   const tools = count(text, "tool_uses")
   const took = count(text, "duration_ms")
-  const id = field(text, "task-id")
+  const id = escapedField(text, "task-id")
   return {
     text: [head, ...(tools !== undefined ? [`${tools} ${tools === 1 ? "tool" : "tools"}`] : []), ...(took !== undefined ? [clock(took)] : [])].join(" · "),
-    ...(id && status in endings ? { task: { id, status, at } } : {}),
+    ...(id && known ? { task: { id, status, at } } : {}),
   }
 }
 
@@ -237,18 +245,24 @@ export const entryOf = (line: Line): Entry | undefined => {
     if (attachment.commandMode === "task-notification" || fromTask(attachment, text)) return notified(text, instant(attachment, line))
     return textEntry(attachment.prompt, typed(attachment))
   }
-  if (line.type !== "user" || line.isMeta === true || line.isCompactSummary === true || line.isVisibleInTranscriptOnly === true) return undefined
-  if (blocks(line.message?.content).some((block) => block.type === "tool_result")) return undefined
+  if (line.type !== "user" || blocks(line.message?.content).some((block) => block.type === "tool_result")) return undefined
   const text = joined(line.message?.content)
+  if (line.isMeta === true && line.origin?.kind === "task-notification" && text.includes("<task-notification>")) return notified(text, timeOf(line))
+  if (line.isMeta === true || line.isCompactSummary === true || line.isVisibleInTranscriptOnly === true) return undefined
   if (fromTask(line, text)) return notified(text, timeOf(line))
   if (line.promptSource === "system" || interruption.test(text.trim())) return undefined
   return textEntry(line.message?.content, typed(line))
 }
 
+const sooner = (at: number) => (Number.isNaN(at) ? -Infinity : at)
+
+export const laterEnds = (known: Record<string, TaskEnd>, found: Record<string, TaskEnd>): Record<string, TaskEnd> =>
+  Object.values(found).reduce((ends, end) => (ends[end.id] !== undefined && sooner(ends[end.id]!.at) > sooner(end.at) ? ends : { ...ends, [end.id]: end }), known)
+
 export const endsIn = (lines: Line[]): Record<string, TaskEnd> =>
   lines.reduce<Record<string, TaskEnd>>((ends, line) => {
     const entry = line.type === "user" || line.type === "attachment" ? entryOf(line) : undefined
-    return entry?.from === "system" && entry.task ? { ...ends, [entry.task.id]: entry.task } : ends
+    return entry?.from === "system" && entry.task ? laterEnds(ends, { [entry.task.id]: entry.task }) : ends
   }, {})
 
 export const userText = (line: Line): string | undefined => {
@@ -359,6 +373,7 @@ export const summarize = (head: Line[], tail: Line[]): SessionSummary => {
     ...(assistant && typeof assistant.effort === "string" ? { reasoning: assistant.effort as string } : {}),
     ...(mode !== undefined ? { mode } : {}),
     ...(assistant && tokensOf(assistant.message.usage) !== undefined ? { tokens: tokensOf(assistant.message.usage) } : {}),
+    ...(assistant && !Number.isNaN(timeOf(assistant)) ? { replied: timeOf(assistant) } : {}),
   }
 }
 

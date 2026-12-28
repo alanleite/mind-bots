@@ -9,6 +9,7 @@ import {
   historyOf,
   initialStream,
   initialTail,
+  laterEnds,
   mentionsOf,
   parseLines,
   permissionReply,
@@ -392,4 +393,30 @@ test("a notification delivered queued and then persisted with the same id is one
   ]
   expect(historyOf(both)).toEqual([{ from: "system", text: 'Subagent "Once" finished', harnessId: "same" }])
   expect(translateLines(initialTail(), "s1", both, 1).events).toEqual([{ type: "agentNote", agentRef: "s1", text: 'Subagent "Once" finished', harnessId: "same" }])
+})
+
+test("task endings: an older or timeless notice never replaces a newer one, two quoted notifications with text between them stay a user message, an unknown status is no ending, and literal entities in a command survive", () => {
+  const notice = (status: string, at: string) => ({ type: "user", timestamp: at, turnOrigin: "task_notification", message: { role: "user", content: `<task-notification><task-id>a5</task-id><status>${status}</status></task-notification>` } })
+  expect(endsIn([notice("completed", "2026-12-20T10:00:10.000Z"), notice("failed", "2026-12-20T10:00:05.000Z")]).a5!.status).toBe("completed")
+  expect(endsIn([notice("failed", "2026-12-20T10:00:05.000Z"), notice("completed", "not a date")]).a5!.status).toBe("failed")
+  expect(laterEnds({ a5: { id: "a5", status: "failed", at: 20 } }, { a5: { id: "a5", status: "completed", at: 10 } }).a5!.status).toBe("failed")
+  expect(laterEnds({ a5: { id: "a5", status: "failed", at: 10 } }, { a5: { id: "a5", status: "completed", at: 20 } }).a5!.status).toBe("completed")
+  const compare = "<task-notification><task-id>a1</task-id><status>failed</status></task-notification>\nCompare these\n<task-notification><task-id>a2</task-id><status>completed</status></task-notification>"
+  expect(entryOf({ type: "user", message: { role: "user", content: compare } })).toEqual({ from: "user", text: compare })
+  expect(taskNote("<task-notification><task-id>a3</task-id><status>toString</status></task-notification>")).toEqual({ text: "Background task toString" })
+  expect(entryOf({ type: "user", message: { role: "user", content: "<bash-input>echo a &amp;&amp; b</bash-input>" } })).toEqual({ from: "user", text: "!echo a &amp;&amp; b", command: true })
+})
+
+test("a background command a subagent started reports in the subagent's transcript as a meta entry, and shows as a note there", () => {
+  const line: Line = {
+    type: "user",
+    isSidechain: true,
+    isMeta: true,
+    origin: { kind: "task-notification", producer: "session-task" },
+    uuid: "meta-1",
+    timestamp: "2026-12-20T10:00:40.000Z",
+    message: { role: "user", content: "[SYSTEM NOTIFICATION - NOT USER INPUT]\nThis is an automated background-task event, NOT a message from the user.\n\n<task-notification>\n<task-id>b8</task-id>\n<status>completed</status>\n<summary>Background command \"Sleep 25 seconds then echo counted, in background\" completed (exit code 0)</summary>\n</task-notification>" },
+  }
+  expect(historyOf([line])).toEqual([{ from: "system", text: 'Background command "Sleep 25 seconds then echo counted, in background" completed (exit code 0)', harnessId: "meta-1" }])
+  expect(entryOf({ ...line, origin: undefined })).toBeUndefined()
 })
