@@ -1,6 +1,7 @@
 import type { ActivityKind, AgentState, AgentTask, ToolCall, ToolState } from "../../core/index"
 import { contextOf, type Line } from "./claude-code-transcript"
 import type { FileData, HarnessMessage, ProviderEvent, RequestKind } from "./contract"
+import { baseName, listedFiles, noFiles, withMissing, withPaths, type LocalFiles } from "./local-files"
 import type { ModelInfo } from "./provider"
 import { toolCall } from "./tools"
 import { toolLabel } from "./translate"
@@ -60,25 +61,17 @@ const userText = (item: Line): string =>
     .map((part: Line) => part.text as string)
     .join("\n")
 
-export const attachedHeader = "Attached files (open them from these paths):"
-
 const codexImages = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"])
 
 export const imageInput = (file: FileData) => codexImages.has(file.mime)
 
 export const turnInput = (text: string, files: FileData[], paths: string[]) => {
-  const said = [text, paths.length > 0 ? [attachedHeader, ...paths.map((path) => `- ${path}`)].join("\n") : ""].filter((part) => part.trim() !== "").join("\n\n")
+  const said = withPaths(text, paths)
   return [
     ...(said !== "" ? [{ type: "text", text: said, text_elements: [] }] : []),
     ...files.filter(imageInput).map((file) => ({ type: "image", url: `data:${file.mime};base64,${Buffer.from(file.data).toString("base64")}` })),
   ]
 }
-
-export type LocalFiles = { folders: string[]; read: (path: string) => FileData | undefined }
-
-const noFiles: LocalFiles = { folders: [], read: () => undefined }
-
-const baseName = (path: string) => path.split("/").filter(Boolean).at(-1) ?? path
 
 const dataImage = (url: string): FileData | undefined => {
   const match = /^data:([^;,]+);base64,(.*)$/s.exec(url)
@@ -87,11 +80,7 @@ const dataImage = (url: string): FileData | undefined => {
 }
 
 export const userContent = (item: Line, local: LocalFiles = noFiles): { text: string; files: FileData[] } => {
-  const raw = userText(item)
-  const at = raw.lastIndexOf(attachedHeader)
-  const tail = at < 0 ? [] : raw.slice(at + attachedHeader.length).split("\n").filter((line) => line.trim() !== "")
-  const listed = tail.length > 0 && tail.every((line) => line.startsWith("- ")) ? tail.map((line) => line.slice(2)) : []
-  const text = listed.length > 0 ? raw.slice(0, at).trimEnd() : raw
+  const { text, files: attached } = listedFiles(userText(item), local)
   const images = (Array.isArray(item.content) ? item.content : []).flatMap((part: Line): (FileData | string)[] => {
     if (part?.type === "image" && typeof part.url === "string") return [dataImage(part.url) ?? "image"]
     if (part?.type === "localImage" && typeof part.path === "string") {
@@ -100,10 +89,7 @@ export const userContent = (item: Line, local: LocalFiles = noFiles): { text: st
     }
     return []
   })
-  const attached = listed.map((path) => (local.folders.some((folder) => folder !== "" && path.startsWith(`${folder}/`)) && !path.includes("/../") ? local.read(path) : undefined) ?? baseName(path))
-  const all = [...images, ...attached]
-  const missing = all.flatMap((entry) => (typeof entry === "string" ? [`[attachment unavailable: ${entry}]`] : []))
-  return { text: [text, ...missing].filter((part) => part.trim() !== "").join("\n"), files: all.flatMap((entry) => (typeof entry === "string" ? [] : [entry])) }
+  return withMissing(text, [...images, ...attached])
 }
 
 export const innerCommand = (item: Line): string => {

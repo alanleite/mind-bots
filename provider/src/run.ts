@@ -28,6 +28,7 @@ export const makeProvider = (kind: string, options: { observe?: boolean; prefix?
       root: process.env.MV_CLAUDE_DIR ?? join(homedir(), ".claude"),
       bin: process.env.MV_CLAUDE_BIN ?? "claude",
       contextWindow: Number(process.env.MV_CONTEXT_WINDOW ?? 1_000_000),
+      ...(options.attachments !== undefined ? { attachments: join(options.attachments, claudeCodeName) } : {}),
     })
   if (kind === codexName)
     return createCodexProvider({

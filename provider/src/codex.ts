@@ -1,7 +1,7 @@
-import { createHash, randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { randomUUID } from "node:crypto"
+import { existsSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { basename, join } from "node:path"
+import { join } from "node:path"
 import type { AgentState, MindMap, ModelSelection } from "../../core/index"
 import { childEnv, localPlace } from "./claude-code"
 import type { Line } from "./claude-code-transcript"
@@ -29,10 +29,10 @@ import {
   userSaid,
   writerElsewhere,
   type CodexState,
-  type LocalFiles,
   type Translated,
 } from "./codex-protocol"
 import type { FileData, ProviderEvent } from "./contract"
+import { readLocal, saveFile, type LocalFiles } from "./local-files"
 import { projectFacts, projectGroup } from "./opencode-sessions"
 import { catalogPage, type CatalogItem, type Host, type ModelInfo, type Provider } from "./provider"
 import { adoptChildren, describeFixes, followed, groupPlacement, nodeOfSession, placeSession, titleChanged, touched, unownedSessions, type SessionHint } from "./sessions"
@@ -134,31 +134,6 @@ export const connectDaemon =
     ws.send(JSON.stringify({ method: "initialized" }))
     return rpc
   }
-
-const fileLimit = 10 * 1024 * 1024
-
-const readLocal = (path: string): FileData | undefined => {
-  try {
-    const info = statSync(path)
-    if (!info.isFile() || info.size > fileLimit) return undefined
-    return { name: basename(path), mime: Bun.file(path).type.split(";")[0] || "application/octet-stream", data: new Uint8Array(readFileSync(path)) }
-  } catch {
-    return undefined
-  }
-}
-
-const safeName = (name: string) => {
-  const clean = name.replace(/[\u0000-\u001f\/\\]/g, "_").trim()
-  return clean === "" || clean === "." || clean === ".." ? "file" : clean
-}
-
-const saveFile = (folder: string, file: FileData) => {
-  const dir = join(folder, createHash("sha256").update(file.data).digest("hex"))
-  mkdirSync(dir, { recursive: true })
-  const path = join(dir, safeName(file.name))
-  writeFileSync(path, file.data)
-  return path
-}
 
 export const createCodexProvider = (config: CodexConfig): Provider => {
   const listeners = new Set<(event: ProviderEvent) => void>()

@@ -1,16 +1,18 @@
 import { randomUUID } from "node:crypto"
-import { existsSync, statSync, watch, type FSWatcher } from "node:fs"
+import { existsSync, mkdirSync, statSync, watch, type FSWatcher } from "node:fs"
 import { readdir, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { AgentState, MindMap, ModelSelection } from "../../core/index"
-import type { HarnessMessage, ProviderEvent } from "./contract"
+import type { FileData, HarnessMessage, ProviderEvent } from "./contract"
+import { readLocal, saveFile, type LocalFiles } from "./local-files"
 import {
   claudeModels,
   contextOf,
   historyOf,
   initialStream,
   initialTail,
+  inlineFile,
   mentionsOf,
   parseLines,
   permissionReply,
@@ -27,6 +29,7 @@ import {
   type SessionSummary,
   type StreamState,
   type TailState,
+  userContent,
 } from "./claude-code-transcript"
 import { projectFacts, projectGroup } from "./opencode-sessions"
 import { catalogPage, cleanFolder, type CatalogItem, type Host, type ModelInfo, type Place, type Provider } from "./provider"
@@ -50,6 +53,7 @@ export type ClaudeCodeConfig = {
   root: string
   contextWindow: number
   bin?: string
+  attachments?: string
   spawn?: Spawn
   watch?: boolean
   alive?: (pid: number) => boolean
@@ -111,7 +115,7 @@ const isAlive = (pid: number) => {
   }
 }
 
-const userLine = (text: string) => JSON.stringify({ type: "user", message: { role: "user", content: text } })
+const userLine = (text: string, files: FileData[] = [], paths: string[] = []) => JSON.stringify({ type: "user", message: { role: "user", content: userContent(text, files, paths) } })
 
 const modelArgs = (model: string | undefined, reasoning: string | undefined) => [...(model ? ["--model", model] : []), ...(reasoning ? ["--effort", reasoning] : [])]
 
@@ -123,6 +127,7 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
   const now = config.now ?? Date.now
   const projects = join(config.root, "projects")
   const sessionsDir = join(config.root, "sessions")
+  const local: LocalFiles = { folders: [config.attachments ?? join(tmpdir(), "mind-bots-claude-code-attachments")], read: readLocal }
   const entries = new Map<string, Entry>()
   const tails = new Map<string, Tail>()
   const runs = new Map<string, Run>()
@@ -343,7 +348,7 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
     const offset = info.size < tail.offset ? 0 : tail.offset
     const text = tail.rest + (await readText(tail.path, offset, info.size))
     const cut = text.lastIndexOf("\n")
-    const result = translateLines(tail.state, ref, parseLines(cut < 0 ? "" : text.slice(0, cut)), config.contextWindow)
+    const result = translateLines(tail.state, ref, parseLines(cut < 0 ? "" : text.slice(0, cut)), config.contextWindow, local)
     tails.set(ref, { ...tail, offset: info.size, rest: cut < 0 ? text : text.slice(cut + 1), state: result.state })
     emit(consumeMapText(ref, result.events))
     if (result.title !== undefined) emit(titleChanged(target.map(), ref, result.title))
@@ -406,7 +411,8 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
   }
 
   const launch = (ref: string, cwd: string, args: string[], model?: string): Run => {
-    const proc = spawn([...controlArgs, ...args], cwd)
+    mkdirSync(local.folders[0]!, { recursive: true })
+    const proc = spawn([...controlArgs, "--add-dir", local.folders[0]!, ...args], cwd)
     const run: Run = { proc, ref, stream: initialStream(), busy: true, ended: false, ...(model !== undefined ? { model } : {}) }
     runs.set(ref, run)
     void (async () => {
@@ -465,6 +471,31 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
     if (splitRef(ref).agent !== undefined) throw new Error(`the Claude Code subagent ${ref} does not accept ${action}; talk to the owning session`)
     const other = otherProcess(ref)
     if (other) throw new Error(`session ${ref} is open in another Claude Code process (pid ${other.pid}${other.via ? `, ${other.via}` : ""}); the map only ${action} sessions it runs itself or that are not open elsewhere`)
+  }
+
+  const sendTurn = async (ref: string, text: string, files: FileData[], selection?: ModelSelection) => {
+    refuseElsewhere(ref, "sends messages to")
+    const line = userLine(text, files, files.filter((file) => !inlineFile(file)).map((file) => saveFile(local.folders[0]!, file)))
+    const current = runs.get(ref)
+    if (current && !current.ended) {
+      if (selection && selection.model !== current.model) {
+        current.proc.write(JSON.stringify({ type: "control_request", request_id: randomUUID(), request: { subtype: "set_model", model: selection.model } }))
+        current.model = selection.model
+      }
+      expect(ref, text)
+      current.proc.write(line)
+      if (!current.busy) {
+        current.busy = true
+        setState(ref, "working")
+      }
+    } else {
+      const cwd = await sessionCwd(ref)
+      expect(ref, text)
+      const run = launch(ref, cwd, ["--resume", ref, ...modelArgs(selection?.model, selection?.reasoning)], selection?.model)
+      run.proc.write(line)
+      setState(ref, "working")
+    }
+    markHuman(ref)
   }
 
   const scanModels = async (): Promise<ModelInfo[]> => {
@@ -528,29 +559,8 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
       run.proc.write(userLine(request))
       return ref
     },
-    send: async (ref, text, selection?: ModelSelection) => {
-      refuseElsewhere(ref, "sends messages to")
-      const current = runs.get(ref)
-      if (current && !current.ended) {
-        if (selection && selection.model !== current.model) {
-          current.proc.write(JSON.stringify({ type: "control_request", request_id: randomUUID(), request: { subtype: "set_model", model: selection.model } }))
-          current.model = selection.model
-        }
-        expect(ref, text)
-        current.proc.write(userLine(text))
-        if (!current.busy) {
-          current.busy = true
-          setState(ref, "working")
-        }
-      } else {
-        const cwd = await sessionCwd(ref)
-        expect(ref, text)
-        const run = launch(ref, cwd, ["--resume", ref, ...modelArgs(selection?.model, selection?.reasoning)], selection?.model)
-        run.proc.write(userLine(text))
-        setState(ref, "working")
-      }
-      markHuman(ref)
-    },
+    send: (ref, text, selection?: ModelSelection) => sendTurn(ref, text, [], selection),
+    attach: (ref, text, files, selection?: ModelSelection) => sendTurn(ref, text, files, selection),
     models: scanModels,
     reply: async (ref, requestId, kind, answer) => {
       const run = runs.get(ref)
@@ -607,7 +617,7 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
       const entry = entries.get(ref) ?? (await scan(true), entries.get(ref))
       if (!entry && (tails.has(ref) || runs.has(ref))) return undefined
       if (!entry) throw new Error(`session not found in Claude Code: ${ref}`)
-      const all = historyOf(parseLines(await readText(entry.path, 0)))
+      const all = historyOf(parseLines(await readText(entry.path, 0)), local)
       const requests = runs.get(ref)?.stream.requests ?? {}
       const asked: HarnessMessage[] = Object.entries(requests).map(([id, request]) => ({
         from: "agent",

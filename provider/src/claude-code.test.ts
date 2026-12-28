@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test"
-import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { MindMap } from "../../core/index"
-import { createBorder } from "./border"
+import { createBorder, type FileStore } from "./border"
 import { claudeCodeName, createClaudeCodeProvider, type Proc, type Spawn } from "./claude-code"
 import { projectDir } from "./claude-code-transcript"
 import { createSimulatedProvider } from "./simulated"
@@ -101,7 +101,7 @@ const setup = async (options: { alive?: (pid: number) => boolean } = {}) => {
   await copy("permission.jsonl", join(project, `${B}.jsonl`))
   await copy("real-title.jsonl", join(project, `${C}.jsonl`))
   const fakes: Fake[] = []
-  const provider = createClaudeCodeProvider({ root, contextWindow: 200_000, spawn: fakeSpawn(fakes), alive: options.alive ?? (() => false), log: () => undefined })
+  const provider = createClaudeCodeProvider({ root, contextWindow: 200_000, attachments: join(root, "attachments"), spawn: fakeSpawn(fakes), alive: options.alive ?? (() => false), log: () => undefined })
   cleanup.push(() => {
     provider.close!()
     rmSync(root, { recursive: true, force: true })
@@ -285,6 +285,57 @@ test("loading a session the map started before Claude Code writes its transcript
     { from: "agent", text: "hi" },
   ])
   await expect(provider.load!("00000000-0000-4000-9000-000000000099", 50)).rejects.toThrow("session not found in Claude Code")
+})
+
+test("attachments: images go as image blocks and PDFs as document blocks of the stream-json message, other files are saved in the attachments folder and named in the text; reloading and other clients' messages bring them back", async () => {
+  const { provider, work, project, root, fakes } = await setup()
+  const blobs = new Map<string, Uint8Array>()
+  const store: FileStore = { put: (file) => (blobs.set(file.name, file.data), { ref: file.name, name: file.name, mime: file.mime, size: file.data.length }), get: (ref) => blobs.get(ref) }
+  const border = createBorder(empty(), { [claudeCodeName]: provider }, {}, store)
+  await provider.observe!(border.host, { control: true })
+  expect(border.capabilities()[claudeCodeName]).toContain("attachFiles")
+  await border.act({ type: "createNode", id: "n1", parent: "root", title: "say hello" })
+  await border.act({ type: "startAgent", id: "n1", role: "lead", provider: claudeCodeName, model: "example-small-1", group: work })
+  const ref = border.state().map.nodes.n1!.agent!.ref
+  const shot = store.put({ name: "shot.png", mime: "image/png", data: new Uint8Array(Buffer.from("png-bytes")) })
+  const report = store.put({ name: "report.pdf", mime: "application/pdf", data: new Uint8Array(Buffer.from("%PDF-bytes")) })
+  const notes = store.put({ name: "notes.txt", mime: "text/plain", data: new Uint8Array(Buffer.from("the secret word is heliotrope\n")) })
+  expect(await border.act({ type: "sendMessage", id: "n1", text: "read these", attachments: [shot, report, notes] })).toMatchObject({ ok: true, errors: [] })
+  const run = fakes.find((fake) => fake.args.includes("--session-id"))!
+  expect(run.args).toEqual(expect.arrayContaining(["--add-dir", join(root, "attachments")]))
+  const content = run.written.at(-1)!.message.content
+  const saved = /- (\S+)$/.exec(content[0].text)![1]!
+  expect(saved.startsWith(join(root, "attachments") + "/")).toBe(true)
+  expect(readFileSync(saved, "utf8")).toBe("the secret word is heliotrope\n")
+  expect(content).toEqual([
+    { type: "text", text: `read these\n\nAttached files (open them from these paths):\n- ${saved}` },
+    { type: "image", source: { type: "base64", media_type: "image/png", data: Buffer.from("png-bytes").toString("base64") } },
+    { type: "document", source: { type: "base64", media_type: "application/pdf", data: Buffer.from("%PDF-bytes").toString("base64") }, title: "report.pdf" },
+  ])
+  const names = (id: string) => border.conversation(id).map((message) => [message.from, message.text, (message.attachments ?? []).map((attachment) => attachment.name)])
+  appendFileSync(join(project, `${ref}.jsonl`), [
+    JSON.stringify({ type: "user", uuid: "u-1", cwd: work, entrypoint: "sdk-cli", promptSource: "sdk", message: { role: "user", content } }),
+    JSON.stringify({ type: "user", uuid: "u-2", isMeta: true, message: { role: "user", content: [{ type: "text", text: "[Image: source: /tmp/1.png]" }] } }),
+    JSON.stringify({ type: "assistant", cwd: work, message: { id: "m-1", model: "example-small-1", content: [{ type: "text", text: "heliotrope" }], stop_reason: "end_turn" } }),
+    JSON.stringify({ type: "user", uuid: "u-3", cwd: work, entrypoint: "cli", message: { role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/jpeg", data: Buffer.from("jpg-bytes").toString("base64") } }] } }),
+    JSON.stringify({ type: "user", uuid: "u-4", cwd: work, entrypoint: "cli", message: { role: "user", content: "and this\n\nAttached files (open them from these paths):\n- /etc/hosts" } }),
+    "",
+  ].join("\n"))
+  await until(() => border.conversation("n1").at(-1)?.text === "and this\n[attachment unavailable: hosts]")
+  expect(names("n1")).toEqual([
+    ["user", "say hello", []],
+    ["user", "read these", ["shot.png", "report.pdf", "notes.txt"]],
+    ["agent", "heliotrope", []],
+    ["user", "", ["image.jpeg"]],
+    ["user", "and this\n[attachment unavailable: hosts]", []],
+  ])
+  expect(await border.act({ type: "loadConversation", id: "n1", limit: 10 })).toMatchObject({ ok: true, errors: [] })
+  expect(names("n1")).toEqual([
+    ["user", "read these", ["image.png", "report.pdf", "notes.txt"]],
+    ["agent", "heliotrope", []],
+    ["user", "", ["image.jpeg"]],
+    ["user", "and this\n[attachment unavailable: hosts]", []],
+  ])
 })
 
 test("renaming a session asks the Claude Code CLI itself (rename_session through a process the map opens); the title follows the transcript; a subagent and a session open elsewhere are refused", async () => {

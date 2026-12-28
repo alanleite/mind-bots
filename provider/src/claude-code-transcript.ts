@@ -1,5 +1,6 @@
 import type { ActivityKind, AgentTask, ToolCall } from "../../core/index"
-import type { HarnessMessage, ProviderEvent, RequestKind } from "./contract"
+import type { FileData, HarnessMessage, ProviderEvent, RequestKind } from "./contract"
+import { listedFiles, noFiles, withMissing, withPaths, type LocalFiles } from "./local-files"
 import type { ModelInfo } from "./provider"
 import { textMentions, type Mention } from "./references"
 import { toolCall } from "./tools"
@@ -77,11 +78,56 @@ export const userText = (line: Line): string | undefined => {
     const text = joined(line.attachment.prompt)
     return text.trim() === "" ? undefined : text
   }
-  if (line.type !== "user" || line.isMeta === true || line.turnOrigin === "task_notification" || line.promptSource === "system") return undefined
-  const content = blocks(line.message?.content)
-  if (content.some((block) => block.type === "tool_result")) return undefined
-  const text = joined(content)
+  if (!plainUser(line)) return undefined
+  const text = joined(line.message?.content)
   return text.trim() === "" || interruption.test(text.trim()) ? undefined : text
+}
+
+const plainUser = (line: Line) =>
+  line.type === "user" &&
+  line.isMeta !== true &&
+  line.turnOrigin !== "task_notification" &&
+  line.promptSource !== "system" &&
+  !blocks(line.message?.content).some((block) => block.type === "tool_result")
+
+const claudeImages = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"])
+
+const pdf = "application/pdf"
+
+export const inlineFile = (file: FileData) => claudeImages.has(file.mime) || file.mime === pdf
+
+const base64 = (data: Uint8Array) => Buffer.from(data).toString("base64")
+
+export const userContent = (text: string, files: FileData[], paths: string[]) => {
+  if (files.length === 0) return text
+  const said = withPaths(text, paths)
+  return [
+    ...(said !== "" ? [{ type: "text", text: said }] : []),
+    ...files.flatMap((file) =>
+      claudeImages.has(file.mime)
+        ? [{ type: "image", source: { type: "base64", media_type: file.mime, data: base64(file.data) } }]
+        : file.mime === pdf
+          ? [{ type: "document", source: { type: "base64", media_type: pdf, data: base64(file.data) }, title: file.name }]
+          : [],
+    ),
+  ]
+}
+
+const mediaFile = (block: Line): (FileData | string)[] => {
+  const source = block.source
+  if ((block.type !== "image" && block.type !== "document") || source?.type !== "base64" || typeof source.data !== "string") return []
+  const mime = String(source.media_type ?? "")
+  const name = block.type === "document" ? (typeof block.title === "string" && block.title !== "" ? block.title : "document.pdf") : `image.${mime.split("/")[1] ?? "png"}`
+  if (block.type === "image" ? !claudeImages.has(mime) : mime !== pdf) return [name]
+  return [{ name, mime, data: new Uint8Array(Buffer.from(source.data, "base64")) }]
+}
+
+export const userMessage = (line: Line, local: LocalFiles = noFiles): { text: string; files: FileData[] } | undefined => {
+  const raw = userText(line)
+  const media = plainUser(line) ? blocks(line.message?.content).flatMap(mediaFile) : []
+  if (raw === undefined && media.length === 0) return undefined
+  const listed = listedFiles(raw ?? "", local)
+  return withMissing(listed.text, [...media, ...listed.files])
 }
 
 const userId = (line: Line): string | undefined =>
@@ -195,7 +241,7 @@ export const initialTail = (summary: SessionSummary = {}): TailState => ({
 
 export type TailResult = { state: TailState; events: ProviderEvent[]; title?: string; ended: boolean }
 
-export const translateLines = (state: TailState, ref: string, lines: Line[], window: number): TailResult => {
+export const translateLines = (state: TailState, ref: string, lines: Line[], window: number, local: LocalFiles = noFiles): TailResult => {
   let current = state
   let title: string | undefined
   let ended = false
@@ -210,12 +256,12 @@ export const translateLines = (state: TailState, ref: string, lines: Line[], win
       title = line.aiTitle.trim()
       continue
     }
-    const said = userText(line)
+    const said = userMessage(line, local)
     if (said !== undefined) {
       const id = userId(line)
       if (id !== undefined && current.users.includes(id)) continue
       current = { ...current, users: id === undefined ? current.users : [...current.users.slice(-199), id] }
-      events.push({ type: "userSaid", agentRef: ref, text: said, ...(id !== undefined ? { harnessId: id } : {}) })
+      events.push({ type: "userSaid", agentRef: ref, text: said.text, ...(said.files.length > 0 ? { files: said.files } : {}), ...(id !== undefined ? { harnessId: id } : {}) })
       continue
     }
     if (line.type === "user" && joined(line.message?.content).trim().match(interruption)) ended = true
@@ -265,17 +311,17 @@ export const translateLines = (state: TailState, ref: string, lines: Line[], win
   return { state: current, events, ...(title !== undefined ? { title } : {}), ended }
 }
 
-export const historyOf = (lines: Line[]): HarnessMessage[] => {
+export const historyOf = (lines: Line[], local: LocalFiles = noFiles): HarnessMessage[] => {
   const users = new Set<string>()
   const messages: HarnessMessage[] = []
   const pending = new Map<string, { at: number; call: PendingTool }>()
   for (const line of lines) {
-    const said = userText(line)
+    const said = userMessage(line, local)
     if (said !== undefined) {
       const id = userId(line)
       if (id !== undefined && users.has(id)) continue
       if (id !== undefined) users.add(id)
-      messages.push({ from: "user", text: said, ...(id !== undefined ? { harnessId: id } : {}) })
+      messages.push({ from: "user", text: said.text, ...(said.files.length > 0 ? { files: said.files } : {}), ...(id !== undefined ? { harnessId: id } : {}) })
       continue
     }
     if (line.type === "user") {
@@ -306,7 +352,7 @@ export const historyOf = (lines: Line[]): HarnessMessage[] => {
 export const mentionsOf = (lines: Line[], directory: string): Mention[] =>
   lines.flatMap((line, at): Mention[] => {
     const said = userText(line)
-    if (said !== undefined) return textMentions(said, at, directory)
+    if (said !== undefined) return textMentions(listedFiles(said, noFiles).text, at, directory)
     if (line.type !== "assistant") return []
     return blocks(line.message?.content).flatMap((block) => (block.type === "text" && typeof block.text === "string" ? textMentions(block.text, at, directory) : []))
   })
