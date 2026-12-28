@@ -1,6 +1,6 @@
 import type { ActivityKind, AgentState, AgentTask, ToolCall, ToolState } from "../../core/index"
 import { contextOf, type Line } from "./claude-code-transcript"
-import type { HarnessMessage, ProviderEvent, RequestKind } from "./contract"
+import type { FileData, HarnessMessage, ProviderEvent, RequestKind } from "./contract"
 import type { ModelInfo } from "./provider"
 import { toolCall } from "./tools"
 import { toolLabel } from "./translate"
@@ -59,6 +59,52 @@ const userText = (item: Line): string =>
     .filter((part: Line) => part?.type === "text" && typeof part.text === "string")
     .map((part: Line) => part.text as string)
     .join("\n")
+
+export const attachedHeader = "Attached files (open them from these paths):"
+
+const codexImages = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"])
+
+export const imageInput = (file: FileData) => codexImages.has(file.mime)
+
+export const turnInput = (text: string, files: FileData[], paths: string[]) => {
+  const said = [text, paths.length > 0 ? [attachedHeader, ...paths.map((path) => `- ${path}`)].join("\n") : ""].filter((part) => part.trim() !== "").join("\n\n")
+  return [
+    ...(said !== "" ? [{ type: "text", text: said, text_elements: [] }] : []),
+    ...files.filter(imageInput).map((file) => ({ type: "image", url: `data:${file.mime};base64,${Buffer.from(file.data).toString("base64")}` })),
+  ]
+}
+
+export type LocalFiles = { folder: string; read: (path: string) => FileData | undefined }
+
+const noFiles: LocalFiles = { folder: "", read: () => undefined }
+
+const baseName = (path: string) => path.split("/").filter(Boolean).at(-1) ?? path
+
+const dataImage = (url: string): FileData | undefined => {
+  const match = /^data:([^;,]+);base64,(.*)$/s.exec(url)
+  if (!match || !codexImages.has(match[1]!)) return undefined
+  return { name: `image.${match[1]!.split("/")[1]}`, mime: match[1]!, data: new Uint8Array(Buffer.from(match[2]!, "base64")) }
+}
+
+export const userContent = (item: Line, local: LocalFiles = noFiles): { text: string; files: FileData[] } => {
+  const raw = userText(item)
+  const at = raw.lastIndexOf(attachedHeader)
+  const tail = at < 0 ? [] : raw.slice(at + attachedHeader.length).split("\n").filter((line) => line.trim() !== "")
+  const listed = tail.length > 0 && tail.every((line) => line.startsWith("- ")) ? tail.map((line) => line.slice(2)) : []
+  const text = listed.length > 0 ? raw.slice(0, at).trimEnd() : raw
+  const images = (Array.isArray(item.content) ? item.content : []).flatMap((part: Line): (FileData | string)[] => {
+    if (part?.type === "image" && typeof part.url === "string") return [dataImage(part.url) ?? "image"]
+    if (part?.type === "localImage" && typeof part.path === "string") {
+      const file = /\.(png|jpe?g|gif|webp)$/i.test(part.path) ? local.read(part.path) : undefined
+      return [file && imageInput(file) ? file : baseName(part.path)]
+    }
+    return []
+  })
+  const attached = listed.map((path) => (local.folder !== "" && path.startsWith(`${local.folder}/`) && !path.includes("/../") ? local.read(path) : undefined) ?? baseName(path))
+  const all = [...images, ...attached]
+  const missing = all.flatMap((entry) => (typeof entry === "string" ? [`[attachment unavailable: ${entry}]`] : []))
+  return { text: [text, ...missing].filter((part) => part.trim() !== "").join("\n"), files: all.flatMap((entry) => (typeof entry === "string" ? [] : [entry])) }
+}
 
 export const innerCommand = (item: Line): string => {
   const action = Array.isArray(item.commandActions) ? item.commandActions.find((entry: Line) => typeof entry?.command === "string" && entry.command !== "") : undefined
@@ -189,16 +235,17 @@ const textKey = (ref: string, item: string) => `${ref}\u0000${item}`
 
 const withoutThread = (texts: Record<string, string>, ref: string) => Object.fromEntries(Object.entries(texts).filter(([key]) => !key.startsWith(`${ref}\u0000`)))
 
-export const userSaid = (state: CodexState, ref: string, item: Line): Translated => {
+export const userSaid = (state: CodexState, ref: string, item: Line, local: LocalFiles = noFiles): Translated => {
   const id = typeof item.id === "string" ? item.id : undefined
-  const text = userText(item)
-  if (text.trim() === "" || (id !== undefined && state.users.includes(id))) return { state, events: [] }
+  const ours = typeof item.clientId === "string" && item.clientId.startsWith(mapClient)
+  const { text, files } = ours ? { text: userText(item), files: [] } : userContent(item, local)
+  if ((text.trim() === "" && files.length === 0 && !ours) || (id !== undefined && state.users.includes(id))) return { state, events: [] }
   const users = id === undefined ? state.users : [...state.users.slice(-499), id]
-  if (typeof item.clientId === "string" && item.clientId.startsWith(mapClient)) return { state: { ...state, users }, events: [] }
-  return { state: { ...state, users }, events: [{ type: "userSaid", agentRef: ref, text, ...(id !== undefined ? { harnessId: id } : {}) }] }
+  if (ours) return { state: { ...state, users }, events: [] }
+  return { state: { ...state, users }, events: [{ type: "userSaid", agentRef: ref, text, ...(files.length > 0 ? { files } : {}), ...(id !== undefined ? { harnessId: id } : {}) }] }
 }
 
-export const translateNotification = (state: CodexState, method: string, params: Line, window: number): Translated => {
+export const translateNotification = (state: CodexState, method: string, params: Line, window: number, local: LocalFiles = noFiles): Translated => {
   const ref = typeof params?.threadId === "string" ? params.threadId : undefined
   if (ref === undefined) return { state, events: [] }
   switch (method) {
@@ -228,7 +275,7 @@ export const translateNotification = (state: CodexState, method: string, params:
     }
     case "item/completed": {
       const item: Line = params.item ?? {}
-      if (item.type === "userMessage") return userSaid(state, ref, item)
+      if (item.type === "userMessage") return userSaid(state, ref, item, local)
       const tool = itemTool(item)
       if (tool) return { state, events: [{ type: "agentTool", agentRef: ref, tool }] }
       if (item.type !== "agentMessage" || typeof item.id !== "string") return { state, events: [] }
@@ -336,12 +383,12 @@ export const pendingMessages = (state: CodexState, ref: string): HarnessMessage[
     .filter(([, request]) => request.ref === ref)
     .map(([id, request]) => ({ from: "agent" as const, text: requestText(request.method, request.params) || requestLabel(request.method), request: { id, kind: requestKind(request.method)! } }))
 
-export const historyOf = (turns: Line[]): HarnessMessage[] =>
+export const historyOf = (turns: Line[], local: LocalFiles = noFiles): HarnessMessage[] =>
   [...turns].reverse().flatMap((turn) =>
     (Array.isArray(turn?.items) ? turn.items : []).flatMap((item: Line): HarnessMessage[] => {
       if (item?.type === "userMessage") {
-        const text = userText(item)
-        return text.trim() === "" ? [] : [{ from: "user", text, ...(typeof item.id === "string" ? { harnessId: item.id } : {}) }]
+        const { text, files } = userContent(item, local)
+        return text.trim() === "" && files.length === 0 ? [] : [{ from: "user", text, ...(files.length > 0 ? { files } : {}), ...(typeof item.id === "string" ? { harnessId: item.id } : {}) }]
       }
       const tool = item?.type === "agentMessage" ? undefined : itemTool(item)
       if (tool) return [{ from: "tool", text: tool.summary, tool }]

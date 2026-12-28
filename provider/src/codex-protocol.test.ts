@@ -14,6 +14,8 @@ import {
   threadTitle,
   translateNotification,
   translateRequest,
+  turnInput,
+  userContent,
   writerElsewhere,
   type CodexState,
 } from "./codex-protocol"
@@ -73,6 +75,45 @@ test("a message the map itself sent does not come back as another client's messa
   const second = translateNotification(first.state, "item/completed", { threadId: A, item: item("u2", null) }, 1)
   expect(second.events).toEqual([{ type: "userSaid", agentRef: A, text: "hello", harnessId: "u2" }])
   expect(translateNotification(second.state, "item/completed", { threadId: A, item: item("u2", null) }, 1).events).toEqual([])
+})
+
+const png = (text: string) => ({ name: "shot.png", mime: "image/png", data: new Uint8Array(Buffer.from(text)) })
+
+test("attachments become the turn input: images as data URL image items, other files as paths written in the text", () => {
+  const notes = { name: "notes.txt", mime: "text/plain", data: new Uint8Array(Buffer.from("x")) }
+  expect(turnInput("look", [png("img"), notes], ["/att/abc/notes.txt"])).toEqual([
+    { type: "text", text: "look\n\nAttached files (open them from these paths):\n- /att/abc/notes.txt", text_elements: [] },
+    { type: "image", url: `data:image/png;base64,${Buffer.from("img").toString("base64")}` },
+  ])
+  expect(turnInput("", [png("img")], [])).toEqual([{ type: "image", url: `data:image/png;base64,${Buffer.from("img").toString("base64")}` }])
+  expect(turnInput("hi", [], [])).toEqual([{ type: "text", text: "hi", text_elements: [] }])
+})
+
+test("a user message brings back its images and the attached files still on disk; only files in the attachments folder are read, the rest is marked unavailable", () => {
+  const disk: Record<string, string> = { "/att/abc/notes.txt": "the line", "/elsewhere/secret.txt": "no", "/pics/cat.png": "cat" }
+  const read = (path: string) => (path in disk ? { name: path.split("/").at(-1)!, mime: path.endsWith(".png") ? "image/png" : "text/plain", data: new Uint8Array(Buffer.from(disk[path]!)) } : undefined)
+  const local = { folder: "/att", read }
+  const item = {
+    type: "userMessage",
+    id: "u1",
+    content: [
+      { type: "text", text: "look\n\nAttached files (open them from these paths):\n- /att/abc/notes.txt\n- /elsewhere/secret.txt\n- /att/gone/old.txt", text_elements: [] },
+      { type: "image", url: `data:image/png;base64,${Buffer.from("img").toString("base64")}` },
+      { type: "localImage", path: "/pics/cat.png" },
+      { type: "localImage", path: "/pics/missing.png" },
+    ],
+  }
+  const { text, files } = userContent(item, local)
+  expect(text).toBe("look\n[attachment unavailable: missing.png]\n[attachment unavailable: secret.txt]\n[attachment unavailable: old.txt]")
+  expect(files.map((file) => [file.name, file.mime, Buffer.from(file.data).toString()])).toEqual([
+    ["image.png", "image/png", "img"],
+    ["cat.png", "image/png", "cat"],
+    ["notes.txt", "text/plain", "the line"],
+  ])
+  expect(historyOf([{ items: [item] }], local)[0]).toMatchObject({ from: "user", harnessId: "u1", text })
+  expect(userContent({ type: "userMessage", content: [{ type: "text", text: "- not a list\nAttached files (open them from these paths): plain", text_elements: [] }] }, local).text).toBe("- not a list\nAttached files (open them from these paths): plain")
+  const live = translateNotification(initialCodex(), "item/completed", { threadId: A, item: { ...item, content: item.content.slice(1, 2) } }, 1, local)
+  expect(live.events).toEqual([{ type: "userSaid", agentRef: A, text: "", files: [{ name: "image.png", mime: "image/png", data: new Uint8Array(Buffer.from("img")) }], harnessId: "u1" }])
 })
 
 test("a failing turn leaves the reason in the activity; plan becomes a task list; model and title follow the session", () => {

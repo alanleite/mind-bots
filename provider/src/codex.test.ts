@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { MindMap } from "../../core/index"
-import { createBorder } from "./border"
+import { createBorder, type FileStore } from "./border"
 import { parseLines, type Line } from "./claude-code-transcript"
 import { codexName, connectDaemon, createCodexProvider, type Connect } from "./codex"
 
@@ -33,6 +33,7 @@ type Daemon = {
   auth: Line
   busyElsewhere: Set<string>
   connections: number
+  stored: Map<string, Line[]>
 }
 
 const setup = async () => {
@@ -56,6 +57,7 @@ const setup = async () => {
     auth: { authMethod: "chatgpt", authToken: null, requiresOpenaiAuth: true },
     busyElsewhere: new Set(),
     connections: 0,
+    stored: new Map(),
   }
   const answer = (method: string, params: Line): unknown => {
     if (method === "thread/list") return { data: [...daemon.threads.values()], nextCursor: null }
@@ -72,6 +74,7 @@ const setup = async () => {
       return { thread: daemon.threads.get(params.threadId) }
     }
     if (method === "thread/unsubscribe") return { status: "unsubscribed" }
+    if (method === "thread/turns/list" && daemon.stored.has(params.threadId)) return { data: daemon.stored.get(params.threadId), nextCursor: null }
     if (method === "thread/turns/list") return { data: params.threadId === A ? (params.limit === 1 ? turns.slice(0, 1) : turns) : [], nextCursor: null }
     if (method === "thread/start") {
       made += 1
@@ -95,7 +98,7 @@ const setup = async () => {
       close: () => undefined,
     }
   }
-  const provider = createCodexProvider({ home: join(root, "codex"), contextWindow: 1_000_000, connect, log: () => undefined })
+  const provider = createCodexProvider({ home: join(root, "codex"), contextWindow: 1_000_000, connect, log: () => undefined, attachments: join(root, "attachments") })
   const border = createBorder(empty(), { [codexName]: provider })
   cleanup.push(() => {
     provider.close!()
@@ -224,6 +227,36 @@ test("typed folder: the session starts in any existing absolute folder, even one
   expect(daemon.calls.find((call) => call.method === "thread/start")!.params).toEqual({ cwd: fresh, model: "acme-small" })
   expect(border.state().map.nodes.n1!.agent).toMatchObject({ role: "orchestrator", harness: { group: { key: fresh, title: "fresh" }, folder: fresh } })
   expect(await border.act({ type: "changeFolder", id: "n1", folder: root })).toEqual({ ok: false, error: "provider codex does not support changing a session's folder; start a new session in that folder" })
+})
+
+test("attachments: images go as data URL image items, other files are saved in the attachments folder and named in the text; reloading brings both back", async () => {
+  const { provider, daemon, root } = await setup()
+  const blobs = new Map<string, Uint8Array>()
+  const store: FileStore = { put: (file) => (blobs.set(file.name, file.data), { ref: file.name, name: file.name, mime: file.mime, size: file.data.length }), get: (ref) => blobs.get(ref) }
+  const border = createBorder(empty(), { [codexName]: provider }, {}, store)
+  await provider.observe!(border.host, { control: true })
+  expect(border.capabilities()[codexName]).toContain("attachFiles")
+  await border.act({ type: "createNode", id: "n1", parent: "root", title: "say hello" })
+  await border.act({ type: "startAgent", id: "n1", role: "lead", provider: codexName, model: "acme-small", group: join(root, "project") })
+  const ref = border.state().map.nodes.n1!.agent!.ref
+  const shot = store.put({ name: "shot.png", mime: "image/png", data: new Uint8Array(Buffer.from("png-bytes")) })
+  const notes = store.put({ name: "notes.txt", mime: "text/plain", data: new Uint8Array(Buffer.from("the secret word is heliotrope\n")) })
+  expect(await border.act({ type: "sendMessage", id: "n1", text: "read these", attachments: [shot, notes] })).toMatchObject({ ok: true, errors: [] })
+  const input: Line[] = daemon.calls.filter((call) => call.method === "turn/start").at(-1)!.params.input
+  const saved = /- (\S+)$/.exec(input[0]!.text)![1]!
+  expect(saved.startsWith(join(root, "attachments") + "/")).toBe(true)
+  expect(readFileSync(saved, "utf8")).toBe("the secret word is heliotrope\n")
+  expect(input).toEqual([
+    { type: "text", text: `read these\n\nAttached files (open them from these paths):\n- ${saved}`, text_elements: [] },
+    { type: "image", url: `data:image/png;base64,${Buffer.from("png-bytes").toString("base64")}` },
+  ])
+  daemon.stored.set(ref, [{ id: "t1", status: "completed", items: [{ type: "userMessage", id: "u1", clientId: "mv:1", content: input }, { type: "agentMessage", id: "m1", text: "heliotrope" }] }])
+  expect(await border.act({ type: "loadConversation", id: "n1", limit: 10 })).toMatchObject({ ok: true, errors: [] })
+  const history = border.conversation("n1")
+  expect(history.map((message) => [message.from, message.text, (message.attachments ?? []).map((attachment) => attachment.name)])).toEqual([
+    ["user", "read these", ["image.png", "notes.txt"]],
+    ["agent", "heliotrope", []],
+  ])
 })
 
 test("clear refusals: no login, a session open in another Codex process and a subagent that does not accept direct messages", async () => {

@@ -1,5 +1,7 @@
-import { randomUUID } from "node:crypto"
-import { existsSync } from "node:fs"
+import { createHash, randomUUID } from "node:crypto"
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { basename, join } from "node:path"
 import type { AgentState, MindMap, ModelSelection } from "../../core/index"
 import { childEnv, localPlace } from "./claude-code"
 import type { Line } from "./claude-code-transcript"
@@ -7,6 +9,7 @@ import {
   closeRequest,
   codexModels,
   historyOf,
+  imageInput,
   initialCodex,
   mapClient,
   notLoggedIn,
@@ -22,12 +25,14 @@ import {
   threadVia,
   translateNotification,
   translateRequest,
+  turnInput,
   userSaid,
   writerElsewhere,
   type CodexState,
+  type LocalFiles,
   type Translated,
 } from "./codex-protocol"
-import type { ProviderEvent } from "./contract"
+import type { FileData, ProviderEvent } from "./contract"
 import { projectFacts, projectGroup } from "./opencode-sessions"
 import { catalogPage, type CatalogItem, type Host, type ModelInfo, type Provider } from "./provider"
 import { adoptChildren, describeFixes, followed, followsTitle, groupPlacement, nodeOfSession, placeSession, touched, unownedSessions, type SessionHint } from "./sessions"
@@ -46,6 +51,7 @@ export type CodexConfig = {
   log?: (message: string) => void
   now?: () => number
   retryMs?: number
+  attachments?: string
 }
 
 const snapshotMs = 10_000
@@ -129,13 +135,37 @@ export const connectDaemon =
     return rpc
   }
 
-const textInput = (text: string) => [{ type: "text", text, text_elements: [] }]
+const fileLimit = 10 * 1024 * 1024
+
+const readLocal = (path: string): FileData | undefined => {
+  try {
+    const info = statSync(path)
+    if (!info.isFile() || info.size > fileLimit) return undefined
+    return { name: basename(path), mime: Bun.file(path).type.split(";")[0] || "application/octet-stream", data: new Uint8Array(readFileSync(path)) }
+  } catch {
+    return undefined
+  }
+}
+
+const safeName = (name: string) => {
+  const clean = name.replace(/[\u0000-\u001f\/\\]/g, "_").trim()
+  return clean === "" || clean === "." || clean === ".." ? "file" : clean
+}
+
+const saveFile = (folder: string, file: FileData) => {
+  const dir = join(folder, createHash("sha256").update(file.data).digest("hex"))
+  mkdirSync(dir, { recursive: true })
+  const path = join(dir, safeName(file.name))
+  writeFileSync(path, file.data)
+  return path
+}
 
 export const createCodexProvider = (config: CodexConfig): Provider => {
   const listeners = new Set<(event: ProviderEvent) => void>()
   const log = config.log ?? ((message: string) => console.error(message))
   const now = config.now ?? Date.now
   const connect = config.connect ?? connectDaemon(config.bin ?? "codex", config.home)
+  const local: LocalFiles = { folder: config.attachments ?? join(tmpdir(), "mind-bots-codex-attachments"), read: readLocal }
   const threads = new Map<string, Line>()
   const subscribed = new Set<string>()
   const ours = new Set<string>()
@@ -260,7 +290,7 @@ export const createCodexProvider = (config: CodexConfig): Provider => {
     const turn = Array.isArray(page?.data) ? page.data[0] : undefined
     if (turn?.status !== "inProgress" || typeof turn.id !== "string") return
     codex = { ...codex, turns: { ...codex.turns, [ref]: turn.id } }
-    for (const item of Array.isArray(turn.items) ? turn.items : []) if (item?.type === "userMessage") dispatch(userSaid(codex, ref, item))
+    for (const item of Array.isArray(turn.items) ? turn.items : []) if (item?.type === "userMessage") dispatch(userSaid(codex, ref, item, local))
   }
 
   const subscribe = async (ref: string, force = false) => {
@@ -345,7 +375,7 @@ export const createCodexProvider = (config: CodexConfig): Provider => {
       return
     }
     if (method === "thread/status/changed" && params.status?.type === "active") await subscribe(ref).catch((error) => log(`codex: follow ${ref}: ${String(error)}`))
-    const result = translateNotification(codex, method, params, config.contextWindow)
+    const result = translateNotification(codex, method, params, config.contextWindow, local)
     dispatch(result)
     if (result.title !== undefined && host) await titled(host, ref, result.title)
     if (result.ended !== undefined) await unsubscribe(ref)
@@ -390,6 +420,22 @@ export const createCodexProvider = (config: CodexConfig): Provider => {
     return [...new Map([...mains().map((thread) => cwdOf(thread)!), ...roots].map((path) => [path, projectFacts(path)])).values()]
   }
 
+  const sendTurn = async (ref: string, text: string, files: FileData[], selection?: ModelSelection) => {
+    const r = await connection()
+    await requireLogin(r)
+    await queue(async () => {
+      await writable(r, ref, "direct messages")
+      const paths = files.filter((file) => !imageInput(file)).map((file) => saveFile(local.folder, file))
+      await r.call("turn/start", {
+        threadId: ref,
+        input: turnInput(text, files, paths),
+        clientUserMessageId: `${mapClient}${randomUUID()}`,
+        ...(selection ? { model: selection.model, ...(selection.reasoning !== undefined ? { effort: selection.reasoning } : {}) } : {}),
+      })
+    })
+    markHuman(ref)
+  }
+
   const activeTurn = async (r: Rpc, ref: string) => {
     if (codex.turns[ref]) return codex.turns[ref]
     const page: Line = await r.call("thread/turns/list", { threadId: ref, limit: 1, itemsView: "notLoaded" })
@@ -429,24 +475,12 @@ export const createCodexProvider = (config: CodexConfig): Provider => {
             ...(reasoning !== undefined ? { reasoning } : {}),
           },
         ])
-        await r.call("turn/start", { threadId: thread.id, input: textInput(request), clientUserMessageId: `${mapClient}${randomUUID()}`, ...(reasoning !== undefined ? { effort: reasoning } : {}) })
+        await r.call("turn/start", { threadId: thread.id, input: turnInput(request, [], []), clientUserMessageId: `${mapClient}${randomUUID()}`, ...(reasoning !== undefined ? { effort: reasoning } : {}) })
         return thread.id
       })
     },
-    send: async (ref, text, selection?: ModelSelection) => {
-      const r = await connection()
-      await requireLogin(r)
-      await queue(async () => {
-        await writable(r, ref, "direct messages")
-        await r.call("turn/start", {
-          threadId: ref,
-          input: textInput(text),
-          clientUserMessageId: `${mapClient}${randomUUID()}`,
-          ...(selection ? { model: selection.model, ...(selection.reasoning !== undefined ? { effort: selection.reasoning } : {}) } : {}),
-        })
-      })
-      markHuman(ref)
-    },
+    send: (ref, text, selection?: ModelSelection) => sendTurn(ref, text, [], selection),
+    attach: (ref, text, files, selection?: ModelSelection) => sendTurn(ref, text, files, selection),
     models: async () => {
       if (models && now() - models.at < modelsMs) return models.list
       const r = await connection()
@@ -493,7 +527,7 @@ export const createCodexProvider = (config: CodexConfig): Provider => {
         turns.push(...(Array.isArray(page?.data) ? page.data : []))
         cursor = typeof page?.nextCursor === "string" ? page.nextCursor : null
       } while (cursor !== null && historyOf(turns).length <= limit)
-      const all = historyOf(turns)
+      const all = historyOf(turns, local)
       return { messages: [...all.slice(-limit), ...pendingMessages(codex, ref)], more: all.length > limit || cursor !== null }
     },
     groups: groupList,
