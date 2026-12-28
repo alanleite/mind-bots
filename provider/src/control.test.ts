@@ -458,6 +458,24 @@ test("in read-only mode the provider writes nothing", async () => {
   expect(fake.writes).toEqual([])
 })
 
+test("OpenCode: renaming the node created for a session goes through PATCH /api/session/{id} and the title only changes with session.renamed; read-only refuses without writing", async () => {
+  const fake = startFake(["ses_m"], [])
+  const { border, run } = boot(fake)
+  await run()
+  const node = "agent:ses_m"
+  const before = border.state().map.nodes[node]!.title
+  expect(await border.act({ type: "editTitle", id: node, title: "Renamed" })).toMatchObject({ ok: true, errors: [] })
+  expect(fake.writes.at(-1)).toEqual({ method: "PATCH", path: "/api/session/ses_m", body: { title: "Renamed" } })
+  expect(border.state().map.nodes[node]!.title).toBe(before)
+  fake.push({ type: "session.renamed", data: { sessionID: "ses_m", title: "Renamed" } })
+  await until(border, (map) => map.nodes[node]!.title === "Renamed")
+  const reading = startFake(["ses_r"], [])
+  const quiet = boot(reading, false)
+  await quiet.run()
+  expect(await quiet.border.act({ type: "editTitle", id: "agent:ses_r", title: "x" })).toEqual({ ok: false, error: "provider opencode does not support renaming sessions" })
+  expect(reading.writes).toEqual([])
+})
+
 test("a session moved to another node stays there after reimporting; the title of User's node does not change", async () => {
   const fake = startFake(["ses_m"], ["ses_m"])
   const { border, run } = boot(fake)

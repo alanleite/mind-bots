@@ -38,6 +38,15 @@ test("creating, editing title and icon return to what they were", () => {
   expect(outline(roundTrip(base, [{ type: "removeIcon", id: "hourly" }]).undone)).toEqual(outline(base))
 })
 
+test("renaming the node created for a session is a request to the harness and leaves no undo step", () => {
+  const session: MindMap = {
+    ...base,
+    nodes: { ...base.nodes, "agent:ses_1": { id: "agent:ses_1", parent: "root", order: 99, title: "Imported", side: "right", agent: { ref: "ses_1", provider: "opencode", model: "m", state: "idle", contextUsed: 0 } } },
+  }
+  expect(entryOf(session, [{ type: "editTitle", id: "agent:ses_1", title: "New name" }])).toBeNull()
+  expect(entryOf(session, [{ type: "editTitle", id: "hourly", title: "New name" }])).not.toBeNull()
+})
+
 test("creating and editing the title form one entry that undoes the creation", () => {
   const entry = entryOf(base, [{ type: "createNode", id: "x", parent: "root", title: "" }])!
   const merged = { undo: entry.undo, redo: [...entry.redo, { type: "editTitle" as const, id: "x", title: "Oi" }] }

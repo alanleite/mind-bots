@@ -84,6 +84,10 @@ const setup = async () => {
     }
     if (method === "turn/start") return { turn: { id: `turn-${daemon.calls.length}`, status: "inProgress", items: [] } }
     if (method === "turn/interrupt") return {}
+    if (method === "thread/name/set") {
+      daemon.threads.set(params.threadId, { ...daemon.threads.get(params.threadId)!, name: params.name })
+      return {}
+    }
     throw new Error(`unexpected method: ${method}`)
   }
   const connect: Connect = async (handlers) => {
@@ -276,6 +280,22 @@ test("clear refusals: no login, a session open in another Codex process and a su
   daemon.threads.set(SUB, { ...daemon.threads.get(SUB)!, canAcceptDirectInput: false })
   await border.act({ type: "importSession", provider: codexName, ref: A })
   expect(await border.act({ type: "sendMessage", id: `agent:${SUB}`, text: "hello" })).toMatchObject({ errors: [expect.stringContaining("does not accept direct messages")] })
+})
+
+test("renaming a session from the map goes through thread/name/set; a rename in another client follows live and the check keeps it", async () => {
+  const { border, provider, daemon } = await setup()
+  await provider.observe!(border.host, { control: true })
+  await border.act({ type: "importSession", provider: codexName, ref: A })
+  const title = () => border.state().map.nodes[`agent:${A}`]!.title
+  expect(await border.act({ type: "editTitle", id: `agent:${A}`, title: "Greeting" })).toMatchObject({ ok: true, errors: [] })
+  expect(daemon.calls.filter((call) => call.method === "thread/name/set")).toEqual([{ method: "thread/name/set", params: { threadId: A, name: "Greeting" } }])
+  expect(title()).toBe("Greeting")
+  daemon.threads.set(A, { ...daemon.threads.get(A)!, name: "Named in the terminal" })
+  daemon.push({ method: "thread/name/updated", params: { threadId: A, threadName: "Named in the terminal" } })
+  await until(() => title() === "Named in the terminal")
+  await border.check()
+  expect(title()).toBe("Named in the terminal")
+  expect(provider.rename).toBeDefined()
 })
 
 test("check: a session that vanished from Codex becomes an issue and the known folders go to the group list", async () => {

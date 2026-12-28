@@ -138,9 +138,10 @@ test("a node created without an agent (interrupted import) only receives the age
   expect(placed.events[0]).toMatchObject({ type: "agentStarted", nodeId: "agent:ses_1" })
 })
 
-test("reimporting with the session's title changed fixes the title of the node created for it", () => {
+test("reimporting with the session's title changed fixes the title of the node created for it, as a harness fact", () => {
   const placed = placeSession(imported("move", "idle"), hint("ses_1", { title: "new title" }), false, "opencode")
-  expect(placed.actions).toEqual([{ type: "editTitle", id: "agent:ses_1", title: "new title" }])
+  expect(placed.actions).toEqual([])
+  expect(placed.events[0]).toEqual({ type: "agentTitleChanged", agentRef: "ses_1", title: "new title" })
 })
 
 test("a session that moved to one of User's nodes: the reimport finds the node by the agent, does not recreate the old one nor change the title", () => {

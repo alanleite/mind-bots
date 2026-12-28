@@ -36,6 +36,11 @@ export const nodeOfSession = (map: MindMap, sessionId: string): MapNode | undefi
 
 export const followsTitle = (node: MapNode, sessionId: string) => node.id === sessionNodeId(sessionId)
 
+export const titleChanged = (map: MindMap, sessionId: string, title: string): AgentEvent[] => {
+  const node = findByAgentRef(map, sessionId)
+  return node && followsTitle(node, sessionId) && node.title !== title ? [{ type: "agentTitleChanged", agentRef: sessionId, title }] : []
+}
+
 const stateChanged = (agentRef: string, state: AgentState): AgentEvent => ({ type: "agentStateChanged", agentRef, state })
 
 const reconcile = (agentRef: string, current: AgentState, running: boolean): AgentEvent[] => {
@@ -156,7 +161,7 @@ export const placeSession = (map: MindMap, session: SessionHint, running: boolea
     return id
   }
   if (!node) actions.push({ type: "createNode", id: sessionNodeId(session.ref), parent: parentNode?.id ?? (first !== undefined && first in map.nodes ? first : placeOf()), title })
-  else if (followsTitle(node, session.ref) && node.title !== title) actions.push({ type: "editTitle", id: node.id, title })
+  else if (!node.agent && followsTitle(node, session.ref) && node.title !== title) actions.push({ type: "editTitle", id: node.id, title })
   const known = node?.agent?.harness
   const human = Boolean(session.interaction?.human || known?.interaction?.human)
   const interaction = session.interaction || known?.interaction ? { ...known?.interaction, ...session.interaction, human } : undefined
@@ -170,6 +175,7 @@ export const placeSession = (map: MindMap, session: SessionHint, running: boolea
   const remodeled = node?.agent && session.model !== undefined && (node.agent.model !== session.model || node.agent.reasoning !== session.reasoning)
   const events: AgentEvent[] = node?.agent
     ? [
+        ...titleChanged(map, session.ref, title),
         ...(refreshed ? [{ type: "agentHarnessChanged", agentRef: session.ref, harness: facts } as const] : []),
         ...(remodeled ? [{ type: "agentModelChanged", agentRef: session.ref, model: session.model!, ...(session.reasoning !== undefined ? { reasoning: session.reasoning } : {}) } as const] : []),
         ...(running === undefined ? [] : reconcile(session.ref, node.agent.state, running)),

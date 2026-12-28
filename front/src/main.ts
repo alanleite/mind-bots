@@ -1,4 +1,5 @@
 import {
+  agentNodeId,
   applyAction,
   applyMapEvent,
   archivedNodes,
@@ -1710,6 +1711,11 @@ const select = (id: string | null, scroll = false) => {
 
 const startEdit = (id: string, focus: "end" | "all", replace?: string) => {
   if (!isRealId(id)) return
+  const agent = map?.nodes[id]?.agent
+  if (agent && id === agentNodeId(agent.ref) && core.live && !offers(core.capabilities(), agent.provider, "rename")) {
+    showToast(t("main.renameUnsupported", { harness: harnessLabel(agent.provider) }))
+    return
+  }
   commitEdit()
   closePicker()
   selected = id

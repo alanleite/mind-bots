@@ -110,6 +110,13 @@ export const applyAgentEvent = (map: MindMap, event: AgentEvent): Applied => {
       const agent: Agent = { ...rest, model: event.model, ...(event.reasoning === undefined ? {} : { reasoning: event.reasoning }) }
       return done(map, [{ type: "nodeChanged", id: node.id, changes: { agent } }])
     }
+    case "agentTitleChanged": {
+      const node = findByAgentRef(map, event.agentRef)
+      if (!node || !node.agent) return fail(`agent "${event.agentRef}" does not exist`)
+      if (typeof event.title !== "string" || event.title.trim() === "") return fail("title cannot be empty")
+      if (node.id !== agentNodeId(event.agentRef) || node.title === event.title) return done(map, [])
+      return done(map, [{ type: "nodeChanged", id: node.id, changes: { title: event.title } }])
+    }
     case "agentStateChanged":
       if (event.state === "done" || event.state === "failed" || event.state === "idle") return end(map, event.agentRef, { state: event.state })
       return change(map, event.agentRef, {

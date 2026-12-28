@@ -9,7 +9,7 @@ import { codexName } from "../../provider/src/codex"
 import { startClock } from "./clock"
 import { startServer } from "./server"
 import type { RunningServer } from "./server"
-import { readOnlyRefusal, titleRefusal } from "./readonly"
+import { readOnlyRefusal } from "./readonly"
 import type { Store } from "./store"
 
 export type Booted = { server: RunningServer; names: string[]; loaded: boolean; shutdown: () => Promise<boolean> }
@@ -54,7 +54,7 @@ export const boot = async (options: {
   )
   const names = Object.keys(providers)
   const border = createBorder(initial.map, providers, initial.conversations, files, control ? () => Date.now() : undefined)
-  const server = startServer({ border, store, port: options.port, provider: names[0], providers: names, files, refuse: readOnly ? readOnlyRefusal : control ? titleRefusal : undefined })
+  const server = startServer({ border, store, port: options.port, provider: names[0], providers: names, files, refuse: readOnly ? readOnlyRefusal : undefined })
   options.listening(server, { names, loaded: loaded !== undefined })
 
   if (observing) {

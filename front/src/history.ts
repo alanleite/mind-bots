@@ -33,7 +33,7 @@ const undoOf = (map: MindMap, action: Action, after: MindMap): Undo | null => {
     case "createNode":
       return { type: "remove", id: action.id }
     case "editTitle":
-      return map.nodes[action.id]
+      return map.nodes[action.id] && map.nodes[action.id].title !== after.nodes[action.id].title
         ? { type: "title", id: action.id, title: map.nodes[action.id].title, expected: after.nodes[action.id].title }
         : null
     case "setIcon":

@@ -311,7 +311,7 @@ export const simulatedFiles = ["/simulated/demo-project/docs/architecture.md", "
 
 const sleepReal = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
-export type SimulatedProvider = Provider & { external: (agent: AgentRef, text: string, files?: FileData[]) => Promise<void> } & Required<Pick<Provider, "start" | "send" | "attach" | "reply" | "interrupt" | "load" | "stop" | "observe" | "catalog" | "adopt" | "regroup" | "locate" | "check" | "groups" | "models" | "skills" | "runSkill" | "mcps">>
+export type SimulatedProvider = Provider & { external: (agent: AgentRef, text: string, files?: FileData[]) => Promise<void> } & Required<Pick<Provider, "start" | "send" | "attach" | "reply" | "interrupt" | "load" | "stop" | "observe" | "catalog" | "adopt" | "regroup" | "rename" | "locate" | "check" | "groups" | "models" | "skills" | "runSkill" | "mcps">>
 
 export const createSimulatedProvider = (
   sleep: (ms: number) => Promise<void> = sleepReal,
@@ -439,7 +439,7 @@ export const createSimulatedProvider = (
 
   const hintOf = (session: ExistingSession) => ({
     ref: session.id,
-    title: session.title,
+    title: titles[session.id] ?? session.title,
     ...modelOf(session.id),
     group: groupOf(session),
     ...(groupOf(session) ? { folder: facts[session.id]?.folder ?? groupOf(session)!.key } : {}),
@@ -625,6 +625,11 @@ export const createSimulatedProvider = (
       facts[agent] = { ...facts[agent], group: groupFor(groupKey), folder: folder ?? groupKey, lastActivity: now() }
       listeners.forEach((listener) => listener({ type: "agentHarnessChanged", agentRef: agent, harness: facts[agent]! }))
     },
+    rename: async (agent, title) => {
+      if (!known(agent)) throw new Error(`unknown session: ${agent}`)
+      titles[agent] = title
+      listeners.forEach((listener) => listener({ type: "agentTitleChanged", agentRef: agent, title }))
+    },
     interrupt: async (agent) => {
       if (!known(agent)) throw new Error(`unknown session: ${agent}`)
       turns.get(agent)?.clear()
@@ -679,7 +684,7 @@ export const createSimulatedProvider = (
         [
           ...existingSessions.map((session) => ({
             ref: session.id,
-            title: session.title,
+            title: titles[session.id] ?? session.title,
             ...(groupOf(session) ? { group: groupOf(session)! } : {}),
             state: session.running ? ("working" as const) : ("idle" as const),
             lastActivity: lastActivityOf(session),

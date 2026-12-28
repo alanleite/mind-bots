@@ -211,6 +211,7 @@ export const pt: Record<keyof typeof en, string> = {
   "main.menuCollapse": "Recolher",
   "main.menuColor": "Cor",
   "main.menuEditTitle": "Editar título",
+  "main.renameUnsupported": "O {harness} não renomeia sessões aqui: o título deste nó é o título da sessão no harness.",
   "main.menuExpand": "Expandir",
   "main.menuFocus": "Focar neste nó",
   "main.menuIcon": "Ícone",

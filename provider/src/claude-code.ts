@@ -31,7 +31,7 @@ import {
 import { projectFacts, projectGroup } from "./opencode-sessions"
 import { catalogPage, cleanFolder, type CatalogItem, type Host, type ModelInfo, type Place, type Provider } from "./provider"
 import { recognitionEvent, recognize, type Recognition } from "./references"
-import { adoptChildren, describeFixes, followed, followsTitle, groupPlacement, nodeOfSession, placeSession, touched, unownedSessions, type SessionHint } from "./sessions"
+import { adoptChildren, describeFixes, followed, groupPlacement, nodeOfSession, placeSession, titleChanged, touched, unownedSessions, type SessionHint } from "./sessions"
 
 export const localPlace = async (asked: string): Promise<Place> => {
   const folder = cleanFolder(asked)
@@ -126,6 +126,7 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
   const entries = new Map<string, Entry>()
   const tails = new Map<string, Tail>()
   const runs = new Map<string, Run>()
+  const renaming = new Set<string>()
   const humans = new Set<string>()
   const mapTexts = new Map<string, string[]>()
   const recognitions = new Map<string, Recognition>()
@@ -222,7 +223,7 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
 
   const otherProcess = (ref: string) => {
     const running = registry.get(splitRef(ref).session)
-    return running && !runs.has(splitRef(ref).session) ? running : undefined
+    return running && !runs.has(splitRef(ref).session) && !renaming.has(splitRef(ref).session) ? running : undefined
   }
 
   const isRunning = (entry: Entry): boolean => {
@@ -232,7 +233,7 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
     }
     const run = runs.get(entry.ref)
     if (run) return run.busy
-    return registry.get(entry.ref)?.status === "busy"
+    return !renaming.has(entry.ref) && registry.get(entry.ref)?.status === "busy"
   }
 
   const stateOf = (entry: Entry): AgentState => (isRunning(entry) ? "working" : "idle")
@@ -319,11 +320,6 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
     }
   }
 
-  const titled = async (target: Host, ref: string, title: string) => {
-    const node = nodeOfSession(target.map(), ref)
-    if (node && followsTitle(node, ref) && node.title !== title) await target.act({ type: "editTitle", id: node.id, title })
-  }
-
   const consumeMapText = (ref: string, events: ProviderEvent[]) =>
     events.filter((event) => {
       if (event.type !== "userSaid") return true
@@ -350,7 +346,7 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
     const result = translateLines(tail.state, ref, parseLines(cut < 0 ? "" : text.slice(0, cut)), config.contextWindow)
     tails.set(ref, { ...tail, offset: info.size, rest: cut < 0 ? text : text.slice(cut + 1), state: result.state })
     emit(consumeMapText(ref, result.events))
-    if (result.title !== undefined) await titled(target, ref, result.title)
+    if (result.title !== undefined) emit(titleChanged(target.map(), ref, result.title))
     if (result.ended && !runs.has(ref)) scanReferences(ref)
   }
 
@@ -569,6 +565,39 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
       refuseElsewhere(ref, "interrupts")
       const run = runs.get(ref)
       if (run && !run.ended) run.proc.write(JSON.stringify({ type: "control_request", request_id: randomUUID(), request: { subtype: "interrupt" } }))
+    },
+    rename: async (ref, title) => {
+      refuseElsewhere(ref, "renames")
+      const id = randomUUID()
+      const request = JSON.stringify({ type: "control_request", request_id: id, request: { subtype: "rename_session", title, source: "host", parent_agent_id: null } })
+      const current = runs.get(ref)
+      if (current && !current.ended) return current.proc.write(request)
+      const cwd = await sessionCwd(ref)
+      renaming.add(ref)
+      const proc = spawn([...streamArgs, "--resume", ref], cwd)
+      const timer = setTimeout(() => proc.kill(), 30_000)
+      proc.write(request)
+      try {
+        for await (const raw of proc.lines) {
+          const message = (() => {
+            try {
+              return JSON.parse(raw)
+            } catch {
+              return undefined
+            }
+          })()
+          if (message?.type !== "control_response" || message.response?.request_id !== id) continue
+          if (message.response.subtype !== "success") throw new Error(`Claude Code did not rename session ${ref}: ${String(message.response.error ?? message.response.subtype)}`)
+          return
+        }
+        throw new Error(`Claude Code did not answer the rename of session ${ref}`)
+      } finally {
+        proc.end()
+        await proc.exited.catch(() => undefined)
+        clearTimeout(timer)
+        renaming.delete(ref)
+        await queue(() => readTail(ref)).catch(() => undefined)
+      }
     },
     stop: async (ref) => {
       runs.get(ref)?.proc.kill()
