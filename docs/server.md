@@ -371,6 +371,7 @@ Server -> interface:
 |---|---|---|
 | `startSession` | `start` | `startAgent` |
 | `sendMessage` | `send` | `sendMessage` (text) |
+| `messageSubagents` | `send` with `messageSubagents: true` | `sendMessage` to a subagent; without it the editor shows no message box on a subagent's panel and says to talk to the session that started it |
 | `attachFiles` | `attach` | `sendMessage` with `attachments` |
 | `answerRequest` | `reply` | `answerRequest` |
 | `interrupt` | `interrupt` | `interruptAgent` |
@@ -389,9 +390,9 @@ Example (`--provider opencode,claude-code,codex --control`; Claude Code and Code
 
 ```json
 { "type": "state", "map": {}, "conversations": {}, "providers": ["opencode", "claude-code"], "zone": "Etc/UTC", "capabilities": {
-  "opencode": ["startSession", "sendMessage", "attachFiles", "answerRequest", "interrupt", "loadConversation", "models", "skills", "mcp", "regroup", "rename", "folder", "catalog", "import"],
+  "opencode": ["startSession", "sendMessage", "messageSubagents", "attachFiles", "answerRequest", "interrupt", "loadConversation", "models", "skills", "mcp", "regroup", "rename", "folder", "catalog", "import"],
   "claude-code": ["startSession", "sendMessage", "attachFiles", "answerRequest", "interrupt", "loadConversation", "models", "modes", "rename", "folder", "catalog", "import"],
-  "codex": ["startSession", "sendMessage", "attachFiles", "answerRequest", "interrupt", "loadConversation", "models", "rename", "folder", "catalog", "import"]
+  "codex": ["startSession", "sendMessage", "messageSubagents", "attachFiles", "answerRequest", "interrupt", "loadConversation", "models", "rename", "folder", "catalog", "import"]
 }, "modes": {
   "claude-code": [{ "ref": "default", "title": "Ask before actions", "description": "Asks before each tool that needs permission" }, { "ref": "acceptEdits", "title": "Accept edits" }, { "ref": "bypassPermissions", "title": "Bypass permissions", "danger": true }]
 } }

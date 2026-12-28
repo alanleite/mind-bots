@@ -170,6 +170,7 @@ export type Provider = {
   start?: (request: string, model?: string, group?: string, reasoning?: string, folder?: string, mode?: string) => Promise<AgentRef>
   locate?: (folder: string) => Promise<Place>
   send?: (agent: AgentRef, request: string, selection?: ModelSelection, mode?: string) => Promise<void>
+  messageSubagents?: true
   attach?: (agent: AgentRef, request: string, files: FileData[], selection?: ModelSelection, mode?: string) => Promise<void>
   models?: () => Promise<ModelInfo[]>
   modes?: ModeInfo[]
@@ -205,6 +206,7 @@ export const readOnly = (provider: Provider): Provider => ({
 const capabilityNames: [string, (provider: Provider) => boolean][] = [
   ["startSession", (provider) => provider.start !== undefined],
   ["sendMessage", (provider) => provider.send !== undefined],
+  ["messageSubagents", (provider) => provider.send !== undefined && provider.messageSubagents === true],
   ["attachFiles", (provider) => provider.attach !== undefined],
   ["answerRequest", (provider) => provider.reply !== undefined],
   ["interrupt", (provider) => provider.interrupt !== undefined],

@@ -557,6 +557,7 @@ export const createSimulatedProvider = (
       return root
     },
     models: async () => simulatedModels,
+    messageSubagents: true,
     send: async (agent, request, selection) => {
       if (!known(agent)) throw new Error(`unknown session: ${agent}`)
       switchModel(agent, selection)

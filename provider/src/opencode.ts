@@ -101,6 +101,7 @@ export const createOpenCodeProvider = (config: OpenCodeConfig): Provider => {
         throw error
       }
     },
+    messageSubagents: true,
     send: async (agent, request) => {
       ensureOwn(agent)
       await call("POST", `/api/session/${agent}/prompt`, { text: request })

@@ -127,6 +127,12 @@ export const createSessionModal = (deps: Deps): SessionModal => {
   }
   const harnesses = (): string[] => core.providers()
   const can = (provider: string, name: string): boolean => offers(core.capabilities(), provider, name)
+  const quietSubagent = (session: Session): string | undefined => {
+    const agent = session.agent
+    if (!agent || (agent.role !== "subagent" && agent.owner === undefined) || can(agent.provider, "messageSubagents")) return undefined
+    const owner = Object.values(deps.map()?.nodes ?? {}).find((node) => node.agent?.ref === (agent.owner ?? agent.harness?.parent))
+    return t("modal.subagentNoMessages", { owner: owner?.title ?? t("modal.subagentOwnerUnknown") })
+  }
   let folderEdit: { mode: "start" | "session"; id: string; value: string; error?: string } | null = null
   let refocusFolder = false
   const pendingFolders = new Map<string, { from?: string; to: string }>()
@@ -783,13 +789,14 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     moveButton.hidden = !agent
     moveButton.disabled = !online() || moving
     moveButton.title = t("modal.moveTitle")
-    const working = agent?.state === "working"
+    const asking = agent?.state === "waiting_user"
+    const working = agent?.state === "working" || asking
     if (!working) {
       interrupting.delete(session.id)
       disarm()
     }
     const stopping = interrupting.has(session.id)
-    stopButton.hidden = !working || foreignOf(session) !== undefined || (agent !== undefined && !can(agent.provider, "interrupt"))
+    stopButton.hidden = !working || (!asking && quietSubagent(session) !== undefined) || foreignOf(session) !== undefined || (agent !== undefined && !can(agent.provider, "interrupt"))
     stopButton.disabled = !online() || stopping
     stopButton.classList.toggle("armed", armed)
     stopButton.textContent = stopping ? t("modal.stopping") : armed ? t("modal.confirm") : t("modal.stop")
@@ -1542,7 +1549,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     renderPicks(session)
     const agent = session.agent
     const ended = agent?.state === "done" || agent?.state === "failed"
-    const locked = agent && !can(agent.provider, "sendMessage") ? t("modal.readOnlyHarness", { harness: harnessLabel(agent.provider) }) : undefined
+    const locked = agent && !can(agent.provider, "sendMessage") ? t("modal.readOnlyHarness", { harness: harnessLabel(agent.provider) }) : quietSubagent(session)
     const foreign = locked ?? foreignOf(session)
     viewOnlyRetry.hidden = locked !== undefined
     viewOnly.hidden = !agent || foreign === undefined

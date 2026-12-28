@@ -473,7 +473,7 @@ test("the state says, per provider, the optional capabilities it offers in this 
     adopt: async () => undefined,
   }
   const simulated = createSimulatedProvider(instant)
-  const all = ["startSession", "sendMessage", "attachFiles", "answerRequest", "interrupt", "loadConversation", "models", "skills", "mcp", "regroup", "rename", "folder", "catalog", "import"]
+  const all = ["startSession", "sendMessage", "messageSubagents", "attachFiles", "answerRequest", "interrupt", "loadConversation", "models", "skills", "mcp", "regroup", "rename", "folder", "catalog", "import"]
   const reading = ["catalog", "import"]
   const stateOf = async (providers: Record<string, Provider>, name: string) => {
     const border = createBorder(empty().map, providers)
@@ -486,7 +486,7 @@ test("the state says, per provider, the optional capabilities it offers in this 
   expect(control.providers).toEqual(["simulated", "partial"])
   expect(control.capabilities).toEqual({
     simulated: all,
-    partial: all.filter((name) => name !== "attachFiles" && name !== "regroup" && name !== "rename" && name !== "folder" && name !== "mcp"),
+    partial: all.filter((name) => name !== "messageSubagents" && name !== "attachFiles" && name !== "regroup" && name !== "rename" && name !== "folder" && name !== "mcp"),
   })
   const readOnlyState = await stateOf({ simulated: readOnly(simulated), partial: readOnly(partial) }, "cap-reading")
   expect(readOnlyState.capabilities).toEqual({ simulated: reading, partial: reading })

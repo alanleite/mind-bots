@@ -456,6 +456,7 @@ export const createCodexProvider = (config: CodexConfig): Provider => {
         return thread.id
       })
     },
+    messageSubagents: true,
     send: (ref, text, selection?: ModelSelection) => sendTurn(ref, text, [], selection),
     attach: (ref, text, files, selection?: ModelSelection) => sendTurn(ref, text, files, selection),
     models: async () => {
