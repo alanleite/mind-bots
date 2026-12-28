@@ -155,3 +155,24 @@ export const balancedRoom = (room: { left: number; right: number }): { left: num
   const side = Math.max(room.left, room.right)
   return { left: side, right: side }
 }
+
+export const breakLines = (pieces: { text: string; top: number | null }[]): string[] => {
+  const lines: string[] = []
+  let line = ""
+  let top: number | null = null
+  for (const piece of pieces) {
+    if (piece.top === null) {
+      lines.push(line)
+      line = ""
+      top = null
+      continue
+    }
+    if (top !== null && Math.abs(piece.top - top) > 1) {
+      lines.push(line.replace(/\s+$/, ""))
+      line = ""
+    }
+    top = piece.top
+    line += piece.text
+  }
+  return [...lines, line]
+}

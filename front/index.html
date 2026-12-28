@@ -34,6 +34,7 @@
   button::-moz-focus-inner { border: 0; padding: 0; }
   input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
   html, body { margin: 0; height: 100%; overflow: hidden; overflow: clip; overscroll-behavior: none; }
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   body { font-family: system-ui, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; color: var(--ink); background: var(--bg); }
   #viewport { position: fixed; inset: 0 0 calc(28px + env(safe-area-inset-bottom, 0px)) 0; -webkit-mask-image: linear-gradient(#000 calc(100% - 18px), transparent);
     mask-image: linear-gradient(#000 calc(100% - 18px), transparent); overflow: hidden; user-select: none; -webkit-user-select: none;
@@ -93,6 +94,8 @@
     position: relative; background: linear-gradient(var(--row, transparent), var(--row, transparent)) top / 100% calc(100% - 2px - var(--sw) / 2) no-repeat; }
   .title { flex: 1; min-width: 0; margin: 0; padding: 0; border: 0; outline: 0; background: transparent; color: inherit;
     white-space: pre-wrap; overflow-wrap: anywhere; resize: none; overflow: hidden; display: block; }
+  div.title { white-space: pre; overflow: visible; }
+  div.title.free { white-space: pre-wrap; }
   .title:empty::before { content: "Ideia…"; color: var(--faint-2); }
   .node.root .title:empty::before, .node.root textarea::placeholder { color: color-mix(in srgb, var(--root-ink) 55%, var(--root-bg)); }
   textarea.title::placeholder { color: var(--faint-2); }

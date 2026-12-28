@@ -23,7 +23,7 @@ import { createCore, type Core, type Status } from "./core-adapter"
 import { pastedTargets, shownTitle, urlOf } from "./link"
 import { dropActions, findDrop, type Drop } from "./drop"
 import { active, applyFilters, isSilent, parseFilters, withoutArchived, type Filtered, type Filters, type Tally, type Toggle } from "./filters"
-import { agentHeight, balancedRoom, bends, branchPath, branchShape, depthOf, layoutSides, rootStroke, strokeOf, type Box, type Size } from "./layout"
+import { agentHeight, balancedRoom, bends, breakLines, branchPath, branchShape, depthOf, layoutSides, rootStroke, strokeOf, type Box, type Size } from "./layout"
 import { navigate, type Direction } from "./navigation"
 import { createImporter } from "./importer"
 import { createSessionModal } from "./modal"
@@ -115,7 +115,48 @@ const el = (tag: string, cls = "", text = ""): HTMLElement => {
 const measurer = el("div", "measure")
 document.body.append(measurer)
 const measured = new Map<string, Size2>()
-type Size2 = { w: number; h: number }
+type Size2 = { w: number; h: number; lines: number }
+const broken = new Map<string, string[] | null>()
+const rightToLeft = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/
+const plannedLines = (text: string, cls: string): string[] | null => {
+  if (rightToLeft.test(text)) return null
+  if (measure(text, cls).lines <= 1 && !text.includes("\n")) return [text]
+  const key = `${cls}|${text}`
+  const hit = broken.get(key)
+  if (hit !== undefined) return hit
+  if (broken.size > 2000) broken.clear()
+  measurer.className = `measure ${cls}`
+  measurer.textContent = text
+  const node = measurer.firstChild!
+  const range = document.createRange()
+  let offset = 0
+  let top: number | null = null
+  const tops = (from: number, to: number): number[] => {
+    range.setStart(node, from)
+    range.setEnd(node, to)
+    return [...range.getClientRects()].map((rect) => rect.top)
+  }
+  const pieces = (text.match(/\n|[^\S\n]+|\S+/g) ?? []).flatMap((token): { text: string; top: number | null }[] => {
+    const start = offset
+    offset += token.length
+    if (token === "\n") return [{ text: token, top: null }]
+    const seen = tops(start, offset)
+    if (new Set(seen.map(Math.round)).size <= 1) {
+      top = seen[0] ?? top
+      return [{ text: token, top: top ?? 0 }]
+    }
+    let inner = start
+    return [...token].map((char) => {
+      top = tops(inner, inner + char.length)[0] ?? top
+      inner += char.length
+      return { text: char, top: top ?? 0 }
+    })
+  })
+  const lines = breakLines(pieces)
+  broken.set(key, lines)
+  return lines
+}
+
 const measure = (text: string, cls: string, empty = placeholder): Size2 => {
   const content = text === "" ? empty : text
   const key = `${cls}|${content}`
@@ -134,7 +175,7 @@ const measure = (text: string, cls: string, empty = placeholder): Size2 => {
     lines.set(key, { left: Math.min(line?.left ?? rect.left, rect.left), right: Math.max(line?.right ?? rect.right, rect.right) })
   }
   const widest = lines.size > 1 ? Math.max(...[...lines.values()].map((line) => line.right - line.left)) : box.width
-  const result = { w: Math.ceil(Math.min(box.width, widest)), h: Math.ceil(box.height) }
+  const result = { w: Math.ceil(Math.min(box.width, widest)), h: Math.ceil(box.height), lines: lines.size }
   measured.set(key, result)
   return result
 }
@@ -1166,7 +1207,10 @@ const syncRec = (rec: Rec, node: MapNode) => {
   const type = typeOf(id)
   rec.title.className = `title ${type}`
   const text = virtual?.type === "shelf" ? t("main.archivedGroup") : virtual?.type === "section" ? t("main.subagentsGroup") : shownTitle(node.title)
-  if (rec.title.textContent !== text) rec.title.textContent = text
+  const planned = isEditing || text === "" ? [text] : plannedLines(text, type)
+  const drawn = planned ? planned.join("\n") : text
+  rec.title.classList.toggle("free", planned === null)
+  if (rec.title.textContent !== drawn) rec.title.textContent = drawn
   rec.title.title = !virtual && text !== node.title ? node.title : ""
   rec.title.style.display = isEditing ? "none" : ""
   if (isEditing) {

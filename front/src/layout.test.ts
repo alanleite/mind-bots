@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { applyAction, validateMap } from "./core"
-import { agentHeight, balancedRoom, layout, strokeOf, type Size } from "./layout"
+import { agentHeight, balancedRoom, breakLines, layout, strokeOf, type Size } from "./layout"
 import { sampleMap } from "./sample"
 
 const plain = (): Size => ({ w: 100, h: 30, line: 28, filled: false })
@@ -82,4 +82,13 @@ test("a pill without an icon reserves the handle room on both sides so its title
   expect(balancedRoom({ left: 0, right: 9 })).toEqual({ left: 9, right: 9 })
   expect(balancedRoom({ left: 11, right: 9 })).toEqual({ left: 11, right: 11 })
   expect(balancedRoom({ left: 0, right: 0 })).toEqual({ left: 0, right: 0 })
+})
+
+test("a title is cut into the lines its measurement found: a new top starts a line, trailing spaces at a break go, a line break stays", () => {
+  const at = (text: string, top: number | null) => ({ text, top })
+  expect(breakLines([at("L", 0), at("o", 0), at("c", 0)])).toEqual(["Loc"])
+  expect(breakLines([at("a", 0), at("b", 0), at(" ", 0), at("c", 20), at("d", 20)])).toEqual(["ab", "cd"])
+  expect(breakLines([at("a", 0), at("\n", null), at("b", 20)])).toEqual(["a", "b"])
+  expect(breakLines([at("a", 0), at("\n", null), at("\n", null), at("b", 40)])).toEqual(["a", "", "b"])
+  expect(breakLines([at("x", 0.4), at("y", 0.9)])).toEqual(["xy"])
 })
