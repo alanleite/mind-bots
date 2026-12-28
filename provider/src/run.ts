@@ -21,7 +21,7 @@ export const modelFor = (kind: string) => (kind === "sim" ? "simulated/large" : 
 
 export const autoAnswer = (kind: RequestKind) => (kind === "permission" ? "deny" : "short")
 
-export const makeProvider = (kind: string, options: { observe?: boolean; prefix?: string } = {}): Provider => {
+export const makeProvider = (kind: string, options: { observe?: boolean; prefix?: string; attachments?: string } = {}): Provider => {
   if (kind === "sim") return createSimulatedProvider(undefined, options.prefix)
   if (kind === claudeCodeName)
     return createClaudeCodeProvider({
@@ -34,6 +34,7 @@ export const makeProvider = (kind: string, options: { observe?: boolean; prefix?
       home: process.env.MV_CODEX_HOME ?? join(homedir(), ".codex"),
       bin: process.env.MV_CODEX_BIN ?? "codex",
       contextWindow: Number(process.env.MV_CONTEXT_WINDOW ?? 1_000_000),
+      ...(options.attachments !== undefined ? { attachments: join(options.attachments, codexName) } : {}),
     })
   if (kind !== "opencode") throw new Error("usage: bun run <demo>.ts sim|opencode [request]")
   const baseUrl = process.env.MV_OPENCODE_URL

@@ -40,6 +40,7 @@ const booted = await boot({
   store,
   source: file,
   files,
+  filesDir,
   port,
   fail,
   listening: (server, info) => console.log(`server at ws://127.0.0.1:${server.port} (providers ${info.names.join(", ")}, file ${file}, attachments in ${filesDir}, ${info.loaded ? "state recovered" : "new state"})`),

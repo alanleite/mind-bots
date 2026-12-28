@@ -22,6 +22,7 @@ export const boot = async (options: {
   store: Store
   source: string
   files: FileStore
+  filesDir: string
   port: number
   fail: (message: string) => never
   listening: (server: RunningServer, info: { names: string[]; loaded: boolean }) => void
@@ -42,7 +43,7 @@ export const boot = async (options: {
     kinds.map((kind) => {
       const base = (() => {
         try {
-          return makeProvider(kind, { observe: observing, prefix: `sim${Date.now().toString(36)}` })
+          return makeProvider(kind, { observe: observing, prefix: `sim${Date.now().toString(36)}`, attachments: options.filesDir })
         } catch (error) {
           return fail(String((error as Error).message ?? error))
         }

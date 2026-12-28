@@ -74,9 +74,9 @@ export const turnInput = (text: string, files: FileData[], paths: string[]) => {
   ]
 }
 
-export type LocalFiles = { folder: string; read: (path: string) => FileData | undefined }
+export type LocalFiles = { folders: string[]; read: (path: string) => FileData | undefined }
 
-const noFiles: LocalFiles = { folder: "", read: () => undefined }
+const noFiles: LocalFiles = { folders: [], read: () => undefined }
 
 const baseName = (path: string) => path.split("/").filter(Boolean).at(-1) ?? path
 
@@ -100,7 +100,7 @@ export const userContent = (item: Line, local: LocalFiles = noFiles): { text: st
     }
     return []
   })
-  const attached = listed.map((path) => (local.folder !== "" && path.startsWith(`${local.folder}/`) && !path.includes("/../") ? local.read(path) : undefined) ?? baseName(path))
+  const attached = listed.map((path) => (local.folders.some((folder) => folder !== "" && path.startsWith(`${folder}/`)) && !path.includes("/../") ? local.read(path) : undefined) ?? baseName(path))
   const all = [...images, ...attached]
   const missing = all.flatMap((entry) => (typeof entry === "string" ? [`[attachment unavailable: ${entry}]`] : []))
   return { text: [text, ...missing].filter((part) => part.trim() !== "").join("\n"), files: all.flatMap((entry) => (typeof entry === "string" ? [] : [entry])) }

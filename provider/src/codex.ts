@@ -165,7 +165,8 @@ export const createCodexProvider = (config: CodexConfig): Provider => {
   const log = config.log ?? ((message: string) => console.error(message))
   const now = config.now ?? Date.now
   const connect = config.connect ?? connectDaemon(config.bin ?? "codex", config.home)
-  const local: LocalFiles = { folder: config.attachments ?? join(tmpdir(), "mind-bots-codex-attachments"), read: readLocal }
+  const legacy = join(tmpdir(), "mind-bots-codex-attachments")
+  const local: LocalFiles = { folders: [...new Set([config.attachments ?? legacy, legacy])], read: readLocal }
   const threads = new Map<string, Line>()
   const subscribed = new Set<string>()
   const ours = new Set<string>()
@@ -426,7 +427,7 @@ export const createCodexProvider = (config: CodexConfig): Provider => {
     await requireLogin(r)
     await queue(async () => {
       await writable(r, ref, "direct messages")
-      const paths = files.filter((file) => !imageInput(file)).map((file) => saveFile(local.folder, file))
+      const paths = files.filter((file) => !imageInput(file)).map((file) => saveFile(local.folders[0]!, file))
       await r.call("turn/start", {
         threadId: ref,
         input: turnInput(text, files, paths),

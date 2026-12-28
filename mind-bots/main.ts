@@ -47,7 +47,8 @@ if (needsVoice && !ownVoice && !skipped(voiceDir(data)) && process.stdin.isTTY &
 mkdirSync(data, { recursive: true })
 const dbFile = join(data, "map.db")
 const store = createSqliteStore(dbFile)
-const files = createAttachmentStore(join(data, "attachments"))
+const filesDir = join(data, "attachments")
+const files = createAttachmentStore(filesDir)
 
 let corePort = 0
 const booted = await boot({
@@ -57,6 +58,7 @@ const booted = await boot({
   store,
   source: dbFile,
   files,
+  filesDir,
   port: 0,
   fail,
   listening: (running, info) => {
