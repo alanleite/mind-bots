@@ -524,6 +524,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
       draft.value = typed.value
       grow()
       if (current) drafts.set(current, draft.value)
+      if (lastSession) paintSend(lastSession)
       draft.focus({ preventScroll: true })
       draft.setSelectionRange(typed.caret, typed.caret)
     },
@@ -783,6 +784,9 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     armed = false
   }
 
+  const lockOf = (session: Session): string | undefined =>
+    session.agent && !can(session.agent.provider, "sendMessage") ? t("modal.readOnlyHarness", { harness: harnessLabel(session.agent.provider) }) : quietSubagent(session)
+
   const interruptOffered = (session: Session): boolean => {
     const agent = session.agent
     const asking = agent?.state === "waiting_user"
@@ -831,7 +835,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
       disarm()
     }
     const stopping = interrupting.has(session.id)
-    stopButton.hidden = !interruptOffered(session) || (agent !== undefined && can(agent.provider, "sendMessage"))
+    stopButton.hidden = !interruptOffered(session) || (lockOf(session) ?? foreignOf(session)) === undefined
     stopButton.disabled = !online() || stopping
     stopButton.classList.toggle("armed", armed)
     stopButton.textContent = stopping ? t("modal.stopping") : armed ? t("modal.confirm") : t("modal.stop")
@@ -1585,7 +1589,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     renderPicks(session)
     const agent = session.agent
     const ended = agent?.state === "done" || agent?.state === "failed"
-    const locked = agent && !can(agent.provider, "sendMessage") ? t("modal.readOnlyHarness", { harness: harnessLabel(agent.provider) }) : quietSubagent(session)
+    const locked = lockOf(session)
     const foreign = locked ?? foreignOf(session)
     viewOnlyRetry.hidden = locked !== undefined
     viewOnly.hidden = !agent || foreign === undefined
@@ -2059,6 +2063,12 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     if (id) deps.onClose(id, width())
   }
 
+  const takeBack = (id: string) => {
+    const text = sending.get(id)
+    if (text === undefined) return
+    sending.delete(id)
+    restoreDraft(id, text)
+  }
   const restoreDraft = (id: string, text: string) => {
     const typed = id === current ? draft.value : (drafts.get(id) ?? "")
     const back = typed.trim() === "" ? text : `${text}\n${typed}`
@@ -2081,9 +2091,8 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     draft.value = ""
     drafts.delete(node)
     if (!dispatch({ type: "sendMessage", id: node, text, ...(attachments.length > 0 ? { attachments } : {}) })) {
-      sending.delete(node)
       justSent = null
-      restoreDraft(node, text)
+      takeBack(node)
     }
     refresh()
   })
@@ -2241,7 +2250,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     if (!dispatch({ type: "untrack", id })) untracking.delete(id)
     refresh()
   })
-  for (const button of [untrackButton, stopButton]) {
+  for (const button of [untrackButton, stopButton, send]) {
     button.addEventListener("keydown", (event) => {
       if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault()
     })
@@ -2251,11 +2260,12 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     disarmUntrack()
     if (lastSession) renderActions(lastSession)
   })
-  stopButton.addEventListener("blur", () => {
-    if (!armed) return
-    disarm()
-    if (lastSession) renderActions(lastSession)
-  })
+  for (const button of [stopButton, send])
+    button.addEventListener("blur", () => {
+      if (!armed) return
+      disarm()
+      paintStops()
+    })
   back.addEventListener("click", () => lastSession?.parent && open(lastSession.parent.id))
   closeButton.addEventListener("click", close)
   backdrop.addEventListener("keydown", (event) => {
@@ -2328,7 +2338,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     }
     if (next !== "open" && sending.size > 0) {
       if (current && sending.has(current)) notice = { text: t("modal.unconfirmed"), tone: "error" }
-      sending.clear()
+      for (const id of [...sending.keys()]) takeBack(id)
     }
     signatures.needs = ""
     signatures.mode = ""
@@ -2373,11 +2383,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
       refresh()
       return true
     }
-    if (action.type === "sendMessage") {
-      const text = sending.get(action.id)
-      sending.delete(action.id)
-      if (text !== undefined) restoreDraft(action.id, text)
-    }
+    if (action.type === "sendMessage") takeBack(action.id)
     if (action.type === "sendMessage" && justSent === action.id) justSent = null
     if (action.type === "interruptAgent") interrupting.delete(action.id)
     const plain = error.replace(/^(Recusado pelo servidor|Refused by the server): /, "")
