@@ -11,7 +11,7 @@ import { help, readOptions } from "./options"
 import { withLang } from "../front/src/i18n"
 import { checkEngine, engineProblem, plan, setup, skipped, voiceDir } from "./voice"
 
-const version = "0.1.1"
+const version = "0.1.2"
 
 const fail: (message: string) => never = (message) => {
   console.error(`error: ${message}`)
