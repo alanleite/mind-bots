@@ -15,14 +15,14 @@ test("modes from the server: only well-formed items, the danger mark only when t
   expect(modeList(modesOf(["claude-code"]), "claude-code")).toEqual([])
 })
 
-test("the next mode is the choice, or the first listed (what the harness uses with none); the next tag only when it differs from the mode in use", () => {
-  expect(nextMode({}, list)).toBe("default")
-  expect(nextMode({ modeChoice: "acceptEdits" }, list)).toBe("acceptEdits")
-  expect(nextMode({}, [])).toBeUndefined()
-  expect(modeChanged({ mode: "default" }, list)).toBe(false)
-  expect(modeChanged({ mode: "acceptEdits" }, list)).toBe(true)
-  expect(modeChanged({ mode: "acceptEdits", modeChoice: "acceptEdits" }, list)).toBe(false)
-  expect(modeChanged({ modeChoice: "acceptEdits" }, list)).toBe(false)
+test("the next mode is the choice, and without one the harness's own settings decide (no mode, never the next tag); the next tag only when the choice differs from the mode in use", () => {
+  expect(nextMode({})).toBeUndefined()
+  expect(nextMode({ modeChoice: "acceptEdits" })).toBe("acceptEdits")
+  expect(modeChanged({ mode: "default" })).toBe(false)
+  expect(modeChanged({ mode: "bypassPermissions" })).toBe(false)
+  expect(modeChanged({ mode: "acceptEdits", modeChoice: "default" })).toBe(true)
+  expect(modeChanged({ mode: "acceptEdits", modeChoice: "acceptEdits" })).toBe(false)
+  expect(modeChanged({ modeChoice: "acceptEdits" })).toBe(false)
   expect(modeTitle(list, "acceptEdits")).toBe("Accept edits")
   expect(modeTitle(list, "auto")).toBe("auto")
 })

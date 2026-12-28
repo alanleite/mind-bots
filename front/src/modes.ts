@@ -24,12 +24,9 @@ export const modesOf = (raw: unknown): Modes => {
 
 export const modeList = (modes: Modes, provider: string): readonly ModeInfo[] => (Object.hasOwn(modes, provider) ? modes[provider]! : [])
 
-export const nextMode = (agent: { modeChoice?: string }, list: readonly ModeInfo[]): string | undefined => agent.modeChoice ?? list[0]?.ref
+export const nextMode = (agent: { modeChoice?: string }): string | undefined => agent.modeChoice
 
-export const modeChanged = (agent: { mode?: string; modeChoice?: string }, list: readonly ModeInfo[]): boolean => {
-  const next = nextMode(agent, list)
-  return agent.mode !== undefined && next !== undefined && next !== agent.mode
-}
+export const modeChanged = (agent: { mode?: string; modeChoice?: string }): boolean => agent.mode !== undefined && agent.modeChoice !== undefined && agent.modeChoice !== agent.mode
 
 export const modeInfo = (list: readonly ModeInfo[], ref: string | undefined): ModeInfo | undefined => (ref === undefined ? undefined : list.find((mode) => mode.ref === ref))
 

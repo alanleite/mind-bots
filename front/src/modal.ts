@@ -215,22 +215,26 @@ export const createSessionModal = (deps: Deps): SessionModal => {
   const modeMenu = createChoiceMenu({
     label: t("modal.permissionMode"),
     items: () => {
-      const chosen = lastSession?.agent ? nextMode(lastSession.agent, sessionModes()) : undefined
+      const agent = lastSession?.agent
+      const chosen = agent ? nextMode(agent) : undefined
       return {
-        items: sessionModes().map((mode) => ({
+        items: [
+          ...(agent && chosen === undefined ? [{ value: "", label: t("modal.modeSettings"), detail: t("modal.modeSettingsDetail", { harness: harnessLabel(agent.provider) }), current: true }] : []),
+          ...sessionModes().map((mode) => ({
           value: mode.ref,
           label: modeName(mode),
           ...(mode.description ? { detail: mode.danger ? t("modal.modeDangerMeta", { description: mode.description }) : mode.description } : {}),
           current: mode.ref === chosen,
           ...(mode.danger ? { section: t("modal.modeDangerSection") } : {}),
         })),
+        ],
         note: "",
       }
     },
     onPick: (value) => {
       const id = current
       const agent = lastSession?.agent
-      if (!id || !agent || choosingMode.has(id) || agent.modeChoice === value) return
+      if (!id || !agent || value === "" || choosingMode.has(id) || agent.modeChoice === value) return
       choosingMode.add(id)
       if (!dispatch({ type: "selectMode", id, mode: value })) choosingMode.delete(id)
       refresh()
@@ -1474,16 +1478,17 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     const modes = agent ? modeList(core.modes(), agent.provider) : []
     modePick.hidden = !agent || !core.live || modes.length === 0 || !can(agent.provider, "modes")
     if (!agent || modePick.hidden) return modeMenu.close()
-    const next = nextMode(agent, modes)
+    const next = nextMode(agent)
     const info = modeInfo(modes, next)
-    const moved = modeChanged(agent, modes)
-    const name = info ? modeName(info) : modeTitle(modes, next)
+    const moved = modeChanged(agent)
+    const name = next === undefined ? t("modal.modeSettings") : info ? modeName(info) : modeTitle(modes, next)
     pickText(modePick, name, moved)
     modePick.disabled = !online() || choosingMode.has(session.id)
     if (modePick.disabled) modeMenu.close()
     modePick.classList.toggle("next", moved)
     modePick.classList.toggle("danger", info?.danger === true)
-    const label = `${t("modal.nextModeLabel")}: ${name}${info?.description ? ` — ${info.description}` : ""}`
+    const detail = next === undefined ? `${t("modal.modeSettingsDetail", { harness: harnessLabel(agent.provider) })}${agent.mode !== undefined ? ` ${t("modal.modeSettingsInUse", { used: modeTitle(modes, agent.mode) })}` : ""}` : info?.description
+    const label = `${t("modal.nextModeLabel")}: ${name}${detail ? ` — ${detail}` : ""}`
     const inUse = moved ? t("modal.modeInUse", { used: modeTitle(modes, agent.mode), next: name }) : ""
     modePick.title = moved ? inUse : label
     modePick.setAttribute("aria-label", moved ? `${label}. ${inUse}` : label)
@@ -1724,6 +1729,10 @@ export const createSessionModal = (deps: Deps): SessionModal => {
       const startModes = can(providerNow, "modes") ? modeList(core.modes(), providerNow) : []
       const modeSelect = el("select", "s-control")
       modeSelect.name = "mode"
+      const fromSettings = el("option", "", t("modal.modeFromSettings", { harness: harnessLabel(providerNow) }))
+      fromSettings.value = ""
+      fromSettings.title = t("modal.modeSettingsDetail", { harness: harnessLabel(providerNow) })
+      modeSelect.append(fromSettings)
       startModes.forEach((mode) => {
         const option = el("option", "", mode.danger ? t("modal.modeDangerOption", { mode: modeName(mode) }) : modeName(mode))
         option.value = mode.ref
@@ -1864,7 +1873,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
       const used = Math.round(agent.contextUsed * 100)
       const models = listOf(agent.provider)
       const modes = modeList(core.modes(), agent.provider)
-      const mode = modes.length > 0 ? modeTitle(modes, agent.mode ?? nextMode(agent, modes)) : null
+      const mode = modes.length > 0 ? (agent.mode ?? nextMode(agent)) === undefined ? t("modal.modeSettings") : modeTitle(modes, agent.mode ?? nextMode(agent)) : null
       const summary = [used > 0 ? t("modal.sideContext", { n: used }) : null, modelLabel(models, agent.model), agent.reasoning ? levelLabel(agent.reasoning) : null, mode].filter(Boolean).join(" · ")
       sideBar.replaceChildren(el("span", "s-side-bar-title", t("modal.sectionSession")), el("span", "s-side-bar-sum", summary))
       sideBar.setAttribute("aria-label", t("modal.sideDetails", { summary }))
