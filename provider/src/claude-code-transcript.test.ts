@@ -2,12 +2,14 @@ import { expect, test } from "bun:test"
 import { join } from "node:path"
 import {
   claudeModels,
+  endsIn,
   entryOf,
   grantArgs,
   grantsOf,
   historyOf,
   initialStream,
   initialTail,
+  mentionsOf,
   parseLines,
   permissionReply,
   requestNote,
@@ -340,13 +342,20 @@ test("CLI-injected turns: real user text stays, angle brackets included; command
   expect(entryOf({ type: "user", message: { role: "user", content: "<b>bold</b> is not a wrapper" } })).toEqual({ from: "user", text: "<b>bold</b> is not a wrapper" })
 })
 
-test("CLI-injected turns: the session title skips commands and notes, and the summary keeps how each subagent task ended", async () => {
-  const summary = summarize(await lines("injected.jsonl"), [])
-  expect(summary.title).toStartWith("Rewrite the viability tab")
-  expect(summary.ends).toEqual({
+test("CLI-injected turns: the session title skips commands and notes, commands enter no references, and each task's last ending is kept by its id", async () => {
+  const transcript = await lines("injected.jsonl")
+  expect(summarize(transcript, []).title).toStartWith("Rewrite the viability tab")
+  expect(mentionsOf([{ type: "user", message: { role: "user", content: "<command-name>/open</command-name><command-args>notes.md</command-args>" } }, { type: "user", message: { role: "user", content: "<bash-input>cat notes.md</bash-input>" } }], "/example/workspace/app")).toEqual([])
+  expect(endsIn(transcript)).toEqual({
+    b0000001: { id: "b0000001", status: "failed", at: Date.parse("2026-12-20T10:00:09.000Z") },
     a0000000000000c01: { id: "a0000000000000c01", status: "completed", at: Date.parse("2026-12-20T10:00:11.000Z") },
     a0000000000000c02: { id: "a0000000000000c02", status: "killed", at: Date.parse("2026-12-20T10:00:13.000Z") },
+    b0000002: { id: "b0000002", status: "completed", at: Date.parse("2026-12-20T10:00:14.000Z") },
+    b0000003: { id: "b0000003", status: "completed", at: Date.parse("2026-12-20T10:00:15.000Z") },
   })
+  const queued: Line = { type: "attachment", timestamp: "2026-12-20T10:00:30.000Z", attachment: { type: "queued_command", commandMode: "task-notification", timestamp: "not a date", source_uuid: "q-1", prompt: "<task-notification><task-id>a9</task-id><status>completed</status></task-notification>" } }
+  expect(endsIn([queued]).a9!.at).toBe(Date.parse("2026-12-20T10:00:30.000Z"))
+  expect(endsIn([{ type: "user", message: { role: "user", content: "<task-notification><task-id>a8</task-id><status>running</status></task-notification>" } }])).toEqual({})
 })
 
 test("task notification note: failed and unknown endings, no summary, no usage", () => {
@@ -354,6 +363,33 @@ test("task notification note: failed and unknown endings, no summary, no usage",
     text: 'Subagent "Fix it" failed · 0 tools · 1h',
     task: { id: "a1", status: "failed", at: Number.NaN },
   })
-  expect(taskNote("<task-notification><task-id>b1</task-id><status>killed</status></task-notification>")).toEqual({ text: "Background task was stopped" })
+  expect(taskNote("<task-notification><task-id>b1</task-id><status>killed</status></task-notification>")).toEqual({ text: "Background task was stopped", task: { id: "b1", status: "killed", at: Number.NaN } })
   expect(taskNote("<task-notification></task-notification>")).toEqual({ text: "Background task finished" })
+  expect(taskNote("<task-notification><summary>Background command \"a &amp;&amp; b &lt; c\" completed</summary></task-notification>").text).toBe('Background command "a && b < c" completed')
+})
+
+test("wrappers: text between two wrappers is the user's and stays, a person's pasted notification or command stays as typed, an empty command shows nothing, and many wrappers parse in linear time", () => {
+  const sandwich = "<system-reminder>a</system-reminder> please keep this <system-reminder>b</system-reminder>"
+  expect(entryOf({ type: "user", message: { role: "user", content: sandwich } })).toEqual({ from: "user", text: sandwich })
+  const pasted = "<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n</task-notification>"
+  expect(entryOf({ type: "user", origin: { kind: "human" }, promptSource: "typed", message: { role: "user", content: pasted } })).toEqual({ from: "user", text: pasted })
+  expect(entryOf({ type: "user", origin: { kind: "human" }, message: { role: "user", content: "<command-name>/model</command-name>" } })).toEqual({ from: "user", text: "<command-name>/model</command-name>" })
+  expect(entryOf({ type: "user", turnOrigin: "human", message: { role: "user", content: [{ type: "text", text: "<system-reminder>only a pasted reminder</system-reminder>" }] } })).toEqual({ from: "user", text: "<system-reminder>only a pasted reminder</system-reminder>" })
+  expect(entryOf({ type: "user", turnOrigin: "human", message: { role: "user", content: [{ type: "text", text: "<system-reminder>r</system-reminder>" }, { type: "text", text: "typed" }] } })).toEqual({ from: "user", text: "typed" })
+  expect(entryOf({ type: "user", message: { role: "user", content: "<command-name></command-name><command-args>x</command-args>" } })).toBeUndefined()
+  expect(entryOf({ type: "user", message: { role: "user", content: "<bash-input></bash-input>" } })).toBeUndefined()
+  const many = `${"<system-reminder>x</system-reminder>".repeat(20000)} tail`
+  const started = performance.now()
+  expect(entryOf({ type: "user", message: { role: "user", content: many } })).toEqual({ from: "user", text: many })
+  expect(performance.now() - started).toBeLessThan(1000)
+})
+
+test("a notification delivered queued and then persisted with the same id is one note, live and in the history", () => {
+  const prompt = "<task-notification><task-id>a7</task-id><status>completed</status><summary>Agent \"Once\" finished</summary></task-notification>"
+  const both: Line[] = [
+    { type: "attachment", attachment: { type: "queued_command", commandMode: "task-notification", source_uuid: "same", prompt } },
+    { type: "user", uuid: "same", turnOrigin: "task_notification", message: { role: "user", content: prompt } },
+  ]
+  expect(historyOf(both)).toEqual([{ from: "system", text: 'Subagent "Once" finished', harnessId: "same" }])
+  expect(translateLines(initialTail(), "s1", both, 1).events).toEqual([{ type: "agentNote", agentRef: "s1", text: 'Subagent "Once" finished', harnessId: "same" }])
 })

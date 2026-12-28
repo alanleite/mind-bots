@@ -18,7 +18,6 @@ export type SessionSummary = {
   reasoning?: string
   mode?: string
   tokens?: number
-  ends?: Record<string, TaskEnd>
 }
 
 export type PendingTool = { name: string; kind: ActivityKind; input: Record<string, any> }
@@ -119,18 +118,39 @@ export type TaskEnd = { id: string; status: string; at: number }
 
 export type Entry = { from: "user"; text: string; command?: true } | { from: "system"; text: string; task?: TaskEnd }
 
-const entities: Record<string, string> = { "&lt;": "<", "&gt;": ">", "&amp;": "&", "&quot;": '"', "&apos;": "'", "&#39;": "'" }
+const entities: Record<string, string> = { "&lt;": "<", "&gt;": ">", "&amp;": "&" }
 
-const unescaped = (text: string) => text.replace(/&(?:lt|gt|amp|quot|apos|#39);/g, (match) => entities[match]!)
+const unescaped = (text: string) => text.replace(/&(?:lt|gt|amp);/g, (match) => entities[match]!)
 
 const field = (text: string, tag: string): string | undefined => {
-  const found = new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(text)
-  return found ? unescaped(found[1]!).trim() : undefined
+  const open = text.indexOf(`<${tag}>`)
+  if (open < 0) return undefined
+  const from = open + tag.length + 2
+  const close = text.indexOf(`</${tag}>`, from)
+  return close < 0 ? undefined : unescaped(text.slice(from, close)).trim()
 }
 
-const wrapped = (tags: string[]) => new RegExp(`^\\s*(?:<(${tags.join("|")})>[\\s\\S]*?</\\1>\\s*)+$`)
+const wrapped =
+  (tags: string[]) =>
+  (text: string): boolean => {
+    let at = 0
+    let found = false
+    for (;;) {
+      while (at < text.length && /\s/.test(text[at]!)) at += 1
+      if (at === text.length) return found
+      const tag = tags.find((name) => text.startsWith(`<${name}>`, at))
+      if (tag === undefined) return false
+      const close = text.indexOf(`</${tag}>`, at + tag.length + 2)
+      if (close < 0) return false
+      at = close + tag.length + 3
+      found = true
+    }
+  }
 
-const notification = wrapped(["task-notification"])
+const notification = (text: string) => {
+  const trimmed = text.trim()
+  return trimmed.startsWith("<task-notification>") && trimmed.endsWith("</task-notification>")
+}
 const noise = wrapped(["system-reminder", "local-command-caveat", "user-prompt-submit-hook"])
 const slashCommand = wrapped(["command-name", "command-message", "command-args"])
 const localOutput = wrapped(["local-command-stdout", "local-command-stderr"])
@@ -170,27 +190,32 @@ export const taskNote = (text: string, at = Number.NaN): { text: string; task?: 
   const id = field(text, "task-id")
   return {
     text: [head, ...(tools !== undefined ? [`${tools} ${tools === 1 ? "tool" : "tools"}`] : []), ...(took !== undefined ? [clock(took)] : [])].join(" · "),
-    ...(agent && id ? { task: { id, status, at } } : {}),
+    ...(id && status in endings ? { task: { id, status, at } } : {}),
   }
 }
 
 const notified = (text: string, at: number): Entry => ({ from: "system", ...taskNote(text, at) })
 
-const commandText = (text: string) => {
-  const name = field(text, "command-name") ?? ""
-  const args = field(text, "command-args") ?? ""
-  return `${name.startsWith("/") ? name : `/${name}`}${args !== "" ? ` ${args}` : ""}`
-}
+const typed = (line: Line) => line.origin?.kind === "human" || line.turnOrigin === "human" || line.promptSource === "typed"
 
-const textEntry = (content: unknown): Entry | undefined => {
-  const text = blocks(content)
-    .filter((block) => block.type === "text" && typeof block.text === "string" && !noise.test(block.text))
+const textEntry = (content: unknown, human: boolean): Entry | undefined => {
+  const texts = blocks(content)
+    .filter((block) => block.type === "text" && typeof block.text === "string")
     .map((block) => block.text as string)
-    .join("\n")
+  const kept = texts.filter((text) => !noise(text))
+  const text = (human && kept.length === 0 ? texts : kept).join("\n")
   if (text.trim() === "") return undefined
-  if (slashCommand.test(text) && field(text, "command-name")) return { from: "user", text: commandText(text), command: true }
-  if (shellInput.test(text)) return { from: "user", text: `!${field(text, "bash-input") ?? ""}`, command: true }
-  if (localOutput.test(text) || shellOutput.test(text)) {
+  if (human) return { from: "user", text }
+  if (slashCommand(text)) {
+    const name = field(text, "command-name") ?? ""
+    const args = field(text, "command-args") ?? ""
+    return name === "" ? undefined : { from: "user", text: `${name.startsWith("/") ? name : `/${name}`}${args !== "" ? ` ${args}` : ""}`, command: true }
+  }
+  if (shellInput(text)) {
+    const command = field(text, "bash-input") ?? ""
+    return command === "" ? undefined : { from: "user", text: `!${command}`, command: true }
+  }
+  if (localOutput(text) || shellOutput(text)) {
     const output = [field(text, "local-command-stdout"), field(text, "local-command-stderr"), field(text, "bash-stdout"), field(text, "bash-stderr")].filter((part) => part !== undefined && part !== "").join("\n")
     const shown = plainOutput(output)
     return shown === "" ? undefined : { from: "system", text: shown }
@@ -198,7 +223,9 @@ const textEntry = (content: unknown): Entry | undefined => {
   return { from: "user", text }
 }
 
-const fromTask = (line: Line, text: string) => line.turnOrigin === "task_notification" || line.origin?.kind === "task-notification" || notification.test(text)
+const fromTask = (line: Line, text: string) => line.turnOrigin === "task_notification" || line.origin?.kind === "task-notification" || (!typed(line) && notification(text))
+
+const instant = (line: Line, outer: Line) => (Number.isNaN(timeOf(line)) ? timeOf(outer) : timeOf(line))
 
 export const entryOf = (line: Line): Entry | undefined => {
   if (line.type === "system" && line.subtype === "compact_boundary")
@@ -207,16 +234,22 @@ export const entryOf = (line: Line): Entry | undefined => {
     const attachment = line.attachment
     if (attachment?.type !== "queued_command") return undefined
     const text = joined(attachment.prompt)
-    if (attachment.commandMode === "task-notification" || fromTask(attachment, text)) return notified(text, timeOf(attachment.timestamp !== undefined ? attachment : line))
-    return textEntry(attachment.prompt)
+    if (attachment.commandMode === "task-notification" || fromTask(attachment, text)) return notified(text, instant(attachment, line))
+    return textEntry(attachment.prompt, typed(attachment))
   }
   if (line.type !== "user" || line.isMeta === true || line.isCompactSummary === true || line.isVisibleInTranscriptOnly === true) return undefined
   if (blocks(line.message?.content).some((block) => block.type === "tool_result")) return undefined
   const text = joined(line.message?.content)
   if (fromTask(line, text)) return notified(text, timeOf(line))
   if (line.promptSource === "system" || interruption.test(text.trim())) return undefined
-  return textEntry(line.message?.content)
+  return textEntry(line.message?.content, typed(line))
 }
+
+export const endsIn = (lines: Line[]): Record<string, TaskEnd> =>
+  lines.reduce<Record<string, TaskEnd>>((ends, line) => {
+    const entry = line.type === "user" || line.type === "attachment" ? entryOf(line) : undefined
+    return entry?.from === "system" && entry.task ? { ...ends, [entry.task.id]: entry.task } : ends
+  }, {})
 
 export const userText = (line: Line): string | undefined => {
   const entry = entryOf(line)
@@ -309,10 +342,6 @@ export const summarize = (head: Line[], tail: Line[]): SessionSummary => {
     const entry = entryOf(line)
     return entry?.from === "user" && !entry.command ? entry.text : undefined
   })
-  const ends = Object.fromEntries(all.flatMap((line) => {
-    const entry = line.type === "user" || line.type === "attachment" ? entryOf(line) : undefined
-    return entry?.from === "system" && entry.task ? [[entry.task.id, entry.task] as const] : []
-  }))
   const assistant = last((line) => (line.type === "assistant" && typeof line.message?.model === "string" && line.message.model !== "<synthetic>" ? line : undefined))
   const created = first((line) => (Number.isNaN(timeOf(line)) ? undefined : timeOf(line)))
   const updated = last((line) => (Number.isNaN(timeOf(line)) ? undefined : timeOf(line)))
@@ -330,7 +359,6 @@ export const summarize = (head: Line[], tail: Line[]): SessionSummary => {
     ...(assistant && typeof assistant.effort === "string" ? { reasoning: assistant.effort as string } : {}),
     ...(mode !== undefined ? { mode } : {}),
     ...(assistant && tokensOf(assistant.message.usage) !== undefined ? { tokens: tokensOf(assistant.message.usage) } : {}),
-    ...(Object.keys(ends).length > 0 ? { ends } : {}),
   }
 }
 
@@ -428,6 +456,8 @@ export const translateLines = (state: TailState, ref: string, lines: Line[], win
     }
     const note = systemEntry(line)
     if (note !== undefined) {
+      if (note.harnessId !== undefined && current.users.includes(note.harnessId)) continue
+      current = { ...current, users: note.harnessId === undefined ? current.users : [...current.users.slice(-199), note.harnessId] }
       events.push({ type: "agentNote", agentRef: ref, text: note.text, ...(note.harnessId !== undefined ? { harnessId: note.harnessId } : {}) })
       continue
     }
@@ -496,6 +526,8 @@ export const historyOf = (lines: Line[], local: LocalFiles = noFiles): HarnessMe
     }
     const note = systemEntry(line)
     if (note !== undefined) {
+      if (note.harnessId !== undefined && users.has(note.harnessId)) continue
+      if (note.harnessId !== undefined) users.add(note.harnessId)
       messages.push({ from: "system", text: note.text, ...(note.harnessId !== undefined ? { harnessId: note.harnessId } : {}) })
       continue
     }
@@ -527,8 +559,8 @@ export const historyOf = (lines: Line[], local: LocalFiles = noFiles): HarnessMe
 
 export const mentionsOf = (lines: Line[], directory: string): Mention[] =>
   lines.flatMap((line, at): Mention[] => {
-    const said = userText(line)
-    if (said !== undefined) return textMentions(listedFiles(said, noFiles).text, at, directory)
+    const entry = entryOf(line)
+    if (entry?.from === "user") return entry.command ? [] : textMentions(listedFiles(entry.text, noFiles).text, at, directory)
     if (line.type !== "assistant") return []
     return blocks(line.message?.content).flatMap((block) => (block.type === "text" && typeof block.text === "string" ? textMentions(block.text, at, directory) : []))
   })

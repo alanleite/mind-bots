@@ -10,6 +10,7 @@ import { readLocal, saveFile, type LocalFiles } from "./local-files"
 import {
   claudeModels,
   contextOf,
+  endsIn,
   grantArgs,
   grantSettings,
   grantsOf,
@@ -39,6 +40,7 @@ import {
   type Running,
   type SessionSummary,
   type StreamState,
+  type TaskEnd,
   type TailState,
   userContent,
 } from "./claude-code-transcript"
@@ -168,6 +170,7 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
   const mapTexts = new Map<string, string[]>()
   const recognitions = new Map<string, Recognition>()
   const scannedAt = new Map<string, number>()
+  const taskEnds = new Map<string, Record<string, TaskEnd>>()
   const watchers: FSWatcher[] = []
   let registry = new Map<string, Running>()
   let chain: Promise<unknown> = Promise.resolve()
@@ -289,32 +292,49 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
     return running && !runs.has(splitRef(ref).session) && !renaming.has(splitRef(ref).session) ? running : undefined
   }
 
-  const endOf = (entry: Entry): AgentState | undefined => {
-    const agent = splitRef(entry.ref).agent
+  const endOf = (entry: Entry): { state: AgentState; resumed: boolean } | undefined => {
+    const { session, agent } = splitRef(entry.ref)
     if (entry.parent === undefined || agent === undefined) return undefined
-    const end = [entries.get(entry.parent), ...childrenOf(entry.parent)].map((owner) => owner?.summary.ends?.[agent]).find((found) => found !== undefined)
-    if (!end || (entry.summary.updated !== undefined && !Number.isNaN(end.at) && entry.summary.updated > end.at)) return undefined
-    return end.status === "failed" ? "failed" : "done"
+    const found = [...taskEnds.entries()].flatMap(([ref, ends]) => (splitRef(ref).session === session && ends[agent] ? [ends[agent]!] : []))
+    const end = found.reduce<TaskEnd | undefined>((newest, item) => (newest === undefined || (Number.isNaN(newest.at) ? -Infinity : newest.at) < item.at ? item : newest), undefined)
+    if (!end) return undefined
+    return { state: end.status === "failed" ? "failed" : "done", resumed: entry.summary.updated !== undefined && !Number.isNaN(end.at) && entry.summary.updated > end.at }
+  }
+
+  const over = (entry: Entry) => {
+    const end = endOf(entry)
+    return end ? !end.resumed : entry.finished === true
   }
 
   const isRunning = (entry: Entry): boolean => {
     if (entry.parent !== undefined) {
       const run = runs.get(entry.parent)
-      const over = entry.finished === true || endOf(entry) !== undefined
-      if (run) return openFor(run.stream, entry.ref) || (!over && (run.busy || run.stream.background > 0))
+      if (run) return openFor(run.stream, entry.ref) || (!over(entry) && (run.busy || run.stream.background > 0))
       const parent = entries.get(entry.parent)
-      return !over && parent !== undefined && isRunning(parent)
+      return !over(entry) && parent !== undefined && isRunning(parent)
     }
     const run = runs.get(entry.ref)
     if (run) return run.busy
     return !renaming.has(entry.ref) && registry.get(entry.ref)?.status === "busy"
   }
 
-  const stateOf = (entry: Entry): AgentState => (isRunning(entry) ? "working" : (endOf(entry) ?? (entry.parent !== undefined && entry.finished === true ? "done" : "idle")))
+  const stateOf = (entry: Entry): AgentState => {
+    if (isRunning(entry)) return "working"
+    if (entry.parent === undefined || !over(entry)) return "idle"
+    return endOf(entry)?.state ?? "done"
+  }
+
+  const readEnds = async (ref: string, path: string, size: number) => {
+    const text = await readText(path, 0, size).catch(() => "")
+    const lines = parseLines(text.split("\n").filter((line) => line.includes("task-notification")).join("\n"))
+    taskEnds.set(ref, { ...endsIn(lines), ...taskEnds.get(ref) })
+    syncSubagents(splitRef(ref).session)
+  }
 
   const follow = (entry: Entry, fromStart = false) => {
     if (tails.has(entry.ref)) return
     tails.set(entry.ref, { path: entry.path, offset: fromStart ? 0 : entry.size, rest: "", state: initialTail(entry.summary), ...(cwdOf(entry) !== undefined ? { cwd: cwdOf(entry) } : {}) })
+    if (!fromStart) void queue(() => readEnds(entry.ref, entry.path, entry.size))
   }
 
   const existing = (target: string) => {
@@ -425,10 +445,16 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
     const offset = info.size < tail.offset ? 0 : tail.offset
     const text = tail.rest + (await readText(tail.path, offset, info.size))
     const cut = text.lastIndexOf("\n")
-    const result = translateLines(tail.state, ref, parseLines(cut < 0 ? "" : text.slice(0, cut)), config.contextWindow, local)
+    const lines = parseLines(cut < 0 ? "" : text.slice(0, cut))
+    const result = translateLines(tail.state, ref, lines, config.contextWindow, local)
+    const ended = endsIn(lines)
     tails.set(ref, { ...tail, offset: info.size, rest: cut < 0 ? text : text.slice(cut + 1), state: result.state })
     emit(consumeMapText(ref, calm(ref, runs.has(ref) ? result.events.filter((event) => event.type !== "agentModeChanged") : result.events)))
     if (result.title !== undefined) emit(titleChanged(target.map(), ref, result.title))
+    if (Object.keys(ended).length > 0) {
+      taskEnds.set(ref, { ...taskEnds.get(ref), ...ended })
+      syncSubagents(splitRef(ref).session)
+    }
     if (result.ended && !runs.has(ref)) scanReferences(ref)
   }
 
@@ -449,7 +475,6 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
       if (tails.get(ref)!.path !== path) tails.set(ref, { ...tails.get(ref)!, path })
       await readTail(ref)
       if (entry.parent !== undefined) setState(ref, stateOf(entry))
-      else if (entry.summary.ends !== undefined) syncSubagents(ref)
       return
     }
     if (entry.parent !== undefined && !entries.has(entry.parent)) await refresh(entry.parent, join(projects, parts[0]!, `${entry.parent}.jsonl`))
