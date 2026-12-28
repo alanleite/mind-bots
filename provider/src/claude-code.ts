@@ -335,7 +335,6 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
   const follow = (entry: Entry, fromStart = false) => {
     if (tails.has(entry.ref)) return
     tails.set(entry.ref, { path: entry.path, offset: fromStart ? 0 : entry.size, rest: "", state: initialTail(entry.summary), ...(cwdOf(entry) !== undefined ? { cwd: cwdOf(entry) } : {}) })
-    if (!fromStart) void queue(() => readEnds(entry.ref, entry.path))
   }
 
   const existing = (target: string) => {
@@ -369,6 +368,7 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
     const map = target.map()
     if (home !== undefined && !(home in map.nodes)) throw new Error(`the destination node "${home}" no longer exists`)
     if (!explicit && !followed(map, followHint(entry, map))) return false
+    if (!taskEnds.has(entry.ref)) await readEnds(entry.ref, entry.path)
     const cwd = cwdOf(entry)
     const known = nodeOfSession(map, entry.ref)?.agent !== undefined
     const grouping = cwd !== undefined ? projectGroup(map, cwd) : undefined
