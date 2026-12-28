@@ -74,7 +74,7 @@ const boot = async (initial: CoreState, clock: () => number) => {
   const sim = createSimulatedProvider(instant)
   const border = createBorder(initial.map, { simulated: sim }, initial.conversations, undefined, clock)
   const store = createSqliteStore(join(dir, "map.db"))
-  const server = startServer({ border, store, port: 0, provider: "simulated" })
+  const server = await startServer({ border, store, port: 0, provider: "simulated" })
   running.push(server)
   await sim.observe({ act: border.act, map: () => border.state().map }, { control: true })
   return { border, server, store }

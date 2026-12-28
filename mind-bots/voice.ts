@@ -1,5 +1,8 @@
+import { spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
-import { basename, join } from "node:path"
+import { join } from "node:path"
+import { runCommand } from "../provider/src/exec"
 import { engineDir, engineEntries, modelFile, release, sampleRate, transcribe, transcribeConfig, warm } from "../front/transcribe"
 
 export type Download = { name: string; url: string; sha256: string; bytes: number }
@@ -33,8 +36,8 @@ export const sizeLabel = (bytes: number): string => (bytes >= 1e8 ? `${Math.roun
 
 export const extract = (archive: string, into: string): void => {
   mkdirSync(into, { recursive: true })
-  const done = Bun.spawnSync(["tar", "-xf", archive, "-C", into], { stdout: "pipe", stderr: "pipe" })
-  if (done.exitCode !== 0) throw new Error(`could not unpack ${archive}: ${done.stderr.toString().trim() || `tar exited with ${done.exitCode}`}`)
+  const done = spawnSync("tar", ["-xf", archive, "-C", into], { encoding: "utf8" })
+  if (done.status !== 0) throw new Error(`could not unpack ${archive}: ${(done.error?.message ?? done.stderr).trim() || `tar exited with ${done.status}`}`)
 }
 
 export const voiceDir = (data: string): string => join(data, "voice")
@@ -69,7 +72,7 @@ const fetchRange = async (download: Download, from: number): Promise<Response> =
 }
 
 const attempt = async (download: Download, part: string): Promise<void> => {
-  const hasher = new Bun.CryptoHasher("sha256")
+  const hasher = createHash("sha256")
   let have = existsSync(part) ? statSync(part).size : 0
   if (have > download.bytes) {
     rmSync(part)
@@ -138,22 +141,25 @@ export const install = async (dir: string, work: Plan): Promise<void> => {
   }
 }
 
-export const readLine = async (): Promise<string | null> => {
-  const reader = Bun.stdin.stream().getReader()
-  const decoder = new TextDecoder()
-  let text = ""
-  try {
-    for (;;) {
-      const chunk = await reader.read()
-      if (chunk.done) return text === "" ? null : text
-      text += decoder.decode(chunk.value, { stream: true })
-      const end = text.indexOf("\n")
-      if (end >= 0) return text.slice(0, end)
+export const readLine = (): Promise<string | null> =>
+  new Promise((resolve) => {
+    let text = ""
+    const finish = (line: string | null) => {
+      process.stdin.off("data", onData)
+      process.stdin.off("end", onEnd)
+      process.stdin.pause()
+      resolve(line)
     }
-  } finally {
-    reader.releaseLock()
-  }
-}
+    const onData = (chunk: Buffer | string) => {
+      text += chunk.toString()
+      const end = text.indexOf("\n")
+      if (end >= 0) finish(text.slice(0, end))
+    }
+    const onEnd = () => finish(text === "" ? null : text)
+    process.stdin.on("data", onData)
+    process.stdin.on("end", onEnd)
+    process.stdin.resume()
+  })
 
 export const ask = async (question: string): Promise<boolean> => {
   for (;;) {
@@ -180,18 +186,16 @@ export const engineProblem = async (dir: string): Promise<string | null> => {
   return failure ?? (test && !test.ok && test.status !== 422 ? test.error : null)
 }
 
-const selfCommand = (): string[] => (basename(process.execPath).startsWith("bun") ? [process.execPath, Bun.main] : [process.execPath])
-
 export const checkEngine = async (dir: string, progress: (seconds: number) => void): Promise<string | null> => {
-  const child = Bun.spawn([...selfCommand(), "__check-engine", dir], { stdin: "ignore", stdout: "pipe", stderr: "ignore" })
   const started = Date.now()
   const timer = setInterval(() => progress(Math.round((Date.now() - started) / 1000)), 1000)
-  const [output, code] = await Promise.all([new Response(child.stdout).text(), child.exited])
+  const ran = await runCommand([process.execPath, process.argv[1]!, "__check-engine", dir])
   clearInterval(timer)
+  const output = "missing" in ran ? "" : ran.stdout
   try {
     return (JSON.parse(output.trim().split("\n").pop() ?? "") as { problem: string | null }).problem
   } catch {
-    return `the engine check stopped without an answer (exit ${code})`
+    return `the engine check stopped without an answer (exit ${"missing" in ran ? ran.missing : ran.code})`
   }
 }
 

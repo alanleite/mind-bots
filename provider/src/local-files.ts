@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
-import { basename, join } from "node:path"
+import { basename, extname, join } from "node:path"
 import type { FileData } from "./contract"
 
 export type LocalFiles = { folders: string[]; read: (path: string) => FileData | undefined }
@@ -11,11 +11,33 @@ export const attachedHeader = "Attached files (open them from these paths):"
 
 const fileLimit = 10 * 1024 * 1024
 
+const mimes: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+  ".pdf": "application/pdf",
+  ".json": "application/json",
+  ".txt": "text/plain",
+  ".md": "text/markdown",
+  ".csv": "text/csv",
+  ".html": "text/html",
+  ".xml": "application/xml",
+  ".zip": "application/zip",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".mp4": "video/mp4",
+}
+
+export const mimeOf = (path: string): string => mimes[extname(path).toLowerCase()] ?? "application/octet-stream"
+
 export const readLocal = (path: string): FileData | undefined => {
   try {
     const info = statSync(path)
     if (!info.isFile() || info.size > fileLimit) return undefined
-    return { name: basename(path), mime: Bun.file(path).type.split(";")[0] || "application/octet-stream", data: new Uint8Array(readFileSync(path)) }
+    return { name: basename(path), mime: mimeOf(path), data: new Uint8Array(readFileSync(path)) }
   } catch {
     return undefined
   }

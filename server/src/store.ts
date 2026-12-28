@@ -5,6 +5,7 @@ import type { CoreState } from "../../core/index"
 export type Store = {
   load: () => Promise<unknown | undefined>
   save: (state: CoreState) => Promise<void>
+  close?: () => void
 }
 
 export const createFileStore = (path: string): Store => ({

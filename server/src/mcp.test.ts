@@ -28,7 +28,7 @@ afterEach(async () => {
 
 const boot = async (provider: Provider & Required<Pick<Provider, "observe">>, name: string) => {
   const border = createBorder(emptyMap(), { simulated: provider })
-  const server = startServer({ border, store: createFileStore(join(dir, `${name}.json`)), port: 0, provider: "simulated" })
+  const server = await startServer({ border, store: createFileStore(join(dir, `${name}.json`)), port: 0, provider: "simulated" })
   running.push(server)
   await provider.observe({ act: border.act, map: () => border.state().map }, { control: true })
   await border.act({ type: "importSession", provider: "simulated", ref: "existing-idle" })

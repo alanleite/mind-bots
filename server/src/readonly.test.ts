@@ -56,7 +56,7 @@ test("the server refuses through the protocol and neither changes the map nor ca
   const { join } = await import("node:path")
   const dir = await mkdtemp(join(tmpdir(), "mv-ro-"))
   const border = createBorder(map, { simulated: createSimulatedProvider(() => Promise.resolve()) })
-  const server = startServer({ border, store: createFileStore(join(dir, "m.json")), port: 0, refuse: readOnlyRefusal })
+  const server = await startServer({ border, store: createFileStore(join(dir, "m.json")), port: 0, refuse: readOnlyRefusal })
   const socket = new WebSocket(`ws://127.0.0.1:${server.port}`)
   const messages: any[] = []
   let refusedAll: () => void = () => {}

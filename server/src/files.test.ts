@@ -19,7 +19,7 @@ const boot = async (withFiles = true) => {
   const files = withFiles ? createAttachmentStore(join(dir, "attachments")) : undefined
   const map = { rootId: "root", nodes: { root: { id: "root", parent: null, order: 0, title: "Map" } } }
   const border = createBorder(map, { simulated: createSimulatedProvider() }, {}, files)
-  const server: RunningServer = startServer({ border, store: createFileStore(join(dir, "map.json")), port: 0, ...(files ? { files } : {}) })
+  const server: RunningServer = await startServer({ border, store: createFileStore(join(dir, "map.json")), port: 0, ...(files ? { files } : {}) })
   cleanup.push(async () => {
     await server.stop()
     await rm(dir, { recursive: true, force: true })

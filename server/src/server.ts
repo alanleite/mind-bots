@@ -1,10 +1,10 @@
-import type { ServerWebSocket } from "bun"
 import type { MindMap } from "../../core/index"
 import type { Border, FileStore } from "../../provider/src/border"
 import type { Check, ModeInfo } from "../../provider/src/provider"
 import { handleFiles } from "./files"
 import type { ClientMessage, ServerMessage } from "./protocol"
 import type { Store } from "./store"
+import { serveWeb, type Client } from "./web"
 
 const partialIntervalMs = 100
 
@@ -12,7 +12,7 @@ const modesOf = (modes: Record<string, ModeInfo[]>): { modes?: Record<string, Mo
 
 export type RunningServer = { port: number; stop: () => Promise<void>; check: (reason: string) => Promise<Check> }
 
-export const startServer = (options: {
+export const startServer = async (options: {
   border: Border
   store: Store
   port: number
@@ -21,13 +21,13 @@ export const startServer = (options: {
   files?: FileStore
   refuse?: (map: MindMap, action: { type?: unknown; id?: unknown }) => string | undefined
   schedule?: (run: () => void, ms: number) => void
-}): RunningServer => {
+}): Promise<RunningServer> => {
   const { border, store } = options
   const schedule = options.schedule ?? ((run: () => void, ms: number) => void setTimeout(run, ms))
-  const clients = new Set<ServerWebSocket<undefined>>()
-  const watching = new Map<ServerWebSocket<undefined>, Set<string>>()
+  const clients = new Set<Client>()
+  const watching = new Map<Client, Set<string>>()
   const watchers = (id: string) => [...clients].filter((client) => watching.get(client)?.has(id))
-  const watch = (client: ServerWebSocket<undefined>, id: string) => {
+  const watch = (client: Client, id: string) => {
     const set = watching.get(client) ?? new Set<string>()
     if (set.has(id)) return
     watching.set(client, set.add(id))
@@ -60,7 +60,7 @@ export const startServer = (options: {
   let failure: unknown
   let flushing: Promise<void> | undefined
 
-  const send = (client: ServerWebSocket<undefined>, message: ServerMessage) => {
+  const send = (client: Client, message: ServerMessage) => {
     if (client.send(JSON.stringify(message)) === 0) client.close()
   }
   const broadcast = (message: ServerMessage) => clients.forEach((client) => send(client, message))
@@ -114,7 +114,7 @@ export const startServer = (options: {
     return run
   }
 
-  const handle = async (client: ServerWebSocket<undefined>, raw: string | Buffer) => {
+  const handle = async (client: Client, raw: string) => {
     let message: ClientMessage
     try {
       message = JSON.parse(String(raw))
@@ -202,31 +202,32 @@ export const startServer = (options: {
     }
   }
 
-  const server = Bun.serve<undefined>({
+  const server = await serveWeb({
     hostname: "127.0.0.1",
     port: options.port,
-    fetch: (request, self) => {
+    fetch: (request) => {
       if (options.files && new URL(request.url).pathname.startsWith("/files")) return handleFiles(request, options.files)
-      return self.upgrade(request) ? undefined : new Response("use WebSocket", { status: 426 })
+      return new Response("use WebSocket", { status: 426 })
     },
-    websocket: {
-      open: (client) => {
-        clients.add(client)
-        const { map, conversations } = border.state()
-        send(client, { type: "state", map, conversations, providers: options.providers ?? (options.provider ? [options.provider] : []), capabilities: border.capabilities(), ...modesOf(border.modes()), zone: Intl.DateTimeFormat().resolvedOptions().timeZone })
-      },
-      close: (client) => {
-        clients.delete(client)
-        watching.delete(client)
-      },
-      message: (client, raw) => void handle(client, raw),
+    accepts: () => true,
+    connect: (client) => {
+      clients.add(client)
+      const { map, conversations } = border.state()
+      send(client, { type: "state", map, conversations, providers: options.providers ?? (options.provider ? [options.provider] : []), capabilities: border.capabilities(), ...modesOf(border.modes()), zone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+      return {
+        message: (raw) => void handle(client, raw),
+        close: () => {
+          clients.delete(client)
+          watching.delete(client)
+        },
+      }
     },
   })
 
   return {
-    port: server.port!,
+    port: server.port,
     stop: async () => {
-      await server.stop(true)
+      await server.stop()
       await border.settled()
       if (dirty) persist()
       await flushing

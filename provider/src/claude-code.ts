@@ -1,6 +1,7 @@
+import { spawn as spawnProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, statSync, watch, type FSWatcher } from "node:fs"
-import { readdir, stat } from "node:fs/promises"
+import { open, readdir, readFile, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import type { AgentState, MindMap, ModelSelection } from "../../core/index"
@@ -86,7 +87,7 @@ const secrets = ["OPENCODE_SERVER_PASSWORD", "MV_OPENCODE_PASSWORD", "CLAUDE_AGE
 const streamArgs = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
 const controlArgs = [...streamArgs, "--include-partial-messages", "--replay-user-messages", "--permission-prompt-tool", "stdio"]
 
-const linesOf = async function* (stream: ReadableStream<Uint8Array>) {
+const linesOf = async function* (stream: AsyncIterable<Uint8Array>, failure: () => Error | undefined) {
   const decoder = new TextDecoder()
   let buffer = ""
   for await (const chunk of stream) {
@@ -96,6 +97,8 @@ const linesOf = async function* (stream: ReadableStream<Uint8Array>) {
       buffer = buffer.slice(at + 1)
     }
   }
+  const failed = failure()
+  if (failed) throw failed
   if (buffer.trim() !== "") yield buffer
 }
 
@@ -104,16 +107,23 @@ export const childEnv = (): Record<string, string | undefined> => Object.fromEnt
 export const spawnClaude =
   (bin: string): Spawn =>
   (args, cwd) => {
-    const proc = Bun.spawn([bin, ...args], { cwd, env: childEnv(), stdin: "pipe", stdout: "pipe", stderr: "ignore" })
+    const proc = spawnProcess(bin, args, { cwd, env: childEnv() as NodeJS.ProcessEnv, stdio: ["pipe", "pipe", "ignore"] })
+    let failure: Error | undefined
+    proc.stdin.on("error", () => undefined)
+    const exited = new Promise<number>((resolve, reject) => {
+      proc.once("error", (error) => {
+        failure = error
+        reject(error)
+      })
+      proc.once("close", (code) => resolve(code ?? 1))
+    })
+    exited.catch(() => undefined)
     return {
-      write: (line) => {
-        proc.stdin.write(`${line}\n`)
-        proc.stdin.flush()
-      },
+      write: (line) => void proc.stdin.write(`${line}\n`),
       end: () => void proc.stdin.end(),
-      kill: () => proc.kill(),
-      lines: linesOf(proc.stdout),
-      exited: proc.exited,
+      kill: () => void proc.kill(),
+      lines: linesOf(proc.stdout, () => failure),
+      exited,
     }
   }
 
@@ -177,13 +187,26 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
     return run
   }
 
-  const readText = (path: string, start: number, end?: number) => Bun.file(path).slice(start, end).text()
+  const readText = async (path: string, start: number, end?: number) => {
+    const handle = await open(path, "r")
+    try {
+      const size = (await handle.stat()).size
+      const last = Math.min(end ?? size, size)
+      const buffer = Buffer.alloc(Math.max(0, last - start))
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, start)
+      return buffer.subarray(0, bytesRead).toString("utf8")
+    } finally {
+      await handle.close()
+    }
+  }
+
+  const readJson = (path: string) => readFile(path, "utf8").then((text) => JSON.parse(text))
 
   const refresh = async (ref: string, path: string, parent?: string) => {
     const info = await stat(path).catch(() => undefined)
     if (!info) return undefined
     const known = entries.get(ref)
-    const meta = parent === undefined ? undefined : await Bun.file(path.replace(/\.jsonl$/, ".meta.json")).json().catch(() => undefined)
+    const meta = parent === undefined ? undefined : await readJson(path.replace(/\.jsonl$/, ".meta.json")).catch(() => undefined)
     const details = meta ? { ...(typeof meta.description === "string" ? { description: meta.description } : {}), finished: meta.finished === true } : {}
     if (known && known.size === info.size && known.mtimeMs === info.mtimeMs) {
       const entry = { ...known, ...details }
@@ -348,7 +371,7 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
   const readRegistry = async () => {
     const names = await readdir(sessionsDir).catch(() => [] as string[])
     const found: Line[] = []
-    for (const name of names) if (name.endsWith(".json")) found.push(await Bun.file(join(sessionsDir, name)).json().catch(() => ({})))
+    for (const name of names) if (name.endsWith(".json")) found.push(await readJson(join(sessionsDir, name)).catch(() => ({})))
     registry = registryOf(found, alive)
   }
 

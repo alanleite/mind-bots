@@ -2,9 +2,11 @@ import { randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { WebSocket } from "ws"
 import type { AgentState, MindMap, ModelSelection } from "../../core/index"
 import { childEnv, localPlace } from "./claude-code"
 import type { Line } from "./claude-code-transcript"
+import { runCommand } from "./exec"
 import {
   closeRequest,
   codexModels,
@@ -59,14 +61,9 @@ const modelsMs = 600_000
 const version = "0.2.0"
 
 const startDaemon = async (bin: string, home: string): Promise<string> => {
-  const proc = (() => {
-    try {
-      return Bun.spawn([bin, "app-server", "daemon", "start"], { env: { ...childEnv(), CODEX_HOME: home }, stdin: "ignore", stdout: "pipe", stderr: "pipe" })
-    } catch {
-      throw new Error(`the Codex program was not found: ${bin} (install the Codex CLI or point MV_CODEX_BIN to it)`)
-    }
-  })()
-  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited])
+  const ran = await runCommand([bin, "app-server", "daemon", "start"], { env: { ...childEnv(), CODEX_HOME: home } })
+  if ("missing" in ran) throw new Error(`the Codex program was not found: ${bin} (install the Codex CLI or point MV_CODEX_BIN to it)`)
+  const { code, stdout: out, stderr: err } = ran
   const last = out.trim().split("\n").at(-1) ?? ""
   const parsed = (() => {
     try {
@@ -83,7 +80,7 @@ export const connectDaemon =
   (bin: string, home: string): Connect =>
   async (handlers) => {
     const socket = await startDaemon(bin, home)
-    const ws = new WebSocket(`ws+unix://${socket}`)
+    const ws = new WebSocket(`ws+unix://${socket}:/`)
     const pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>()
     let next = 1
     await new Promise<void>((resolve, reject) => {

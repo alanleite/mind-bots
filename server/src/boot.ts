@@ -55,7 +55,7 @@ export const boot = async (options: {
   )
   const names = Object.keys(providers)
   const border = createBorder(initial.map, providers, initial.conversations, files, control ? () => Date.now() : undefined)
-  const server = startServer({ border, store, port: options.port, provider: names[0], providers: names, files, refuse: readOnly ? readOnlyRefusal : undefined })
+  const server = await startServer({ border, store, port: options.port, provider: names[0], providers: names, files, refuse: readOnly ? readOnlyRefusal : undefined })
   options.listening(server, { names, loaded: loaded !== undefined })
 
   if (observing) {
@@ -83,7 +83,7 @@ export const boot = async (options: {
         console.error(`error: ${String(error.message ?? error)}`)
         return false
       },
-    )
+    ).finally(() => store.close?.())
   }
   return { server, names, loaded: loaded !== undefined, shutdown }
 }

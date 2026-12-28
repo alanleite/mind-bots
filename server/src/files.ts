@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import type { Attachment } from "../../core/index"
@@ -11,7 +12,7 @@ export const createAttachmentStore = (dir: string): FileStore => {
   mkdirSync(dir, { recursive: true })
   return {
     put: (file): Attachment => {
-      const ref = new Bun.CryptoHasher("sha256").update(file.data).digest("hex")
+      const ref = createHash("sha256").update(file.data).digest("hex")
       const path = join(dir, ref)
       if (!existsSync(path)) {
         writeFileSync(`${path}.tmp`, file.data)

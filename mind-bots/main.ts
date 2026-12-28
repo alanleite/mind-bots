@@ -1,10 +1,11 @@
-import type { ServerWebSocket } from "bun"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { mkdirSync } from "node:fs"
+import { WebSocket } from "ws"
 import { boot } from "../server/src/boot"
 import { createSqliteStore } from "../server/src/sqlite-store"
 import { createAttachmentStore } from "../server/src/files"
+import { serveWeb } from "../server/src/web"
 import { maxAudioBytes, queueFull, release, transcribe, transcribeConfig, voiceProblem, voiceReason, voiceScript, warm } from "../front/transcribe"
 import { indexHtml, script } from "./dist/assets"
 import { help, readOptions } from "./options"
@@ -46,7 +47,13 @@ if (needsVoice && !ownVoice && !skipped(voiceDir(data)) && process.stdin.isTTY &
 
 mkdirSync(data, { recursive: true })
 const dbFile = join(data, "map.db")
-const store = createSqliteStore(dbFile)
+const store = (() => {
+  try {
+    return createSqliteStore(dbFile)
+  } catch (error) {
+    return fail(String((error as Error).message ?? error))
+  }
+})()
 const filesDir = join(data, "attachments")
 const files = createAttachmentStore(filesDir)
 
@@ -76,8 +83,6 @@ if (!voiceProblem(voice)) {
     })
 }
 const coreHttp = new URL(`http://127.0.0.1:${corePort}`)
-
-type Link = { upstream: WebSocket | null; queue: string[] }
 
 const page = () => new Response(withLang(indexHtml, lang).replace("</head>", `<script>window.MV_LIVE = true;${voiceScript(voiceReason(voice))}</script></head>`), { headers: { "content-type": "text/html; charset=utf-8" } })
 
@@ -115,54 +120,42 @@ const proxyFiles = async (request: Request, url: URL): Promise<Response> => {
     .catch(() => Response.json({ error: "the core server did not respond" }, { status: 502 }))
 }
 
-const server = Bun.serve<Link>({
+const server = await serveWeb({
   hostname: host,
   port,
-  fetch: (request, self) => {
+  fetch: (request) => {
     const url = new URL(request.url)
     const { pathname } = url
-    if (pathname === "/transcribe" && request.method === "POST") {
-      self.timeout(request, 0)
-      return dictation(request)
-    }
+    if (pathname === "/transcribe" && request.method === "POST") return dictation(request)
     if (pathname === "/files" || pathname.startsWith("/files/")) return proxyFiles(request, url)
     if (pathname === "/main.js") return new Response(script, { headers: { "content-type": "text/javascript" } })
     if (pathname === "/") return page()
-    if (pathname === "/ws") {
-      if (self.upgrade(request, { data: { upstream: null, queue: [] } })) return undefined
-      return new Response("use WebSocket", { status: 426 })
-    }
+    if (pathname === "/ws") return new Response("use WebSocket", { status: 426 })
     return new Response("not found", { status: 404 })
   },
-  websocket: {
-    open: (client: ServerWebSocket<Link>) => {
-      const upstream = new WebSocket(`ws://127.0.0.1:${corePort}`)
-      client.data.upstream = upstream
-      upstream.onopen = () => {
-        client.data.queue.forEach((message) => upstream.send(message))
-        client.data.queue = []
-      }
-      upstream.onmessage = (event) => {
-        if (typeof event.data === "string") client.send(event.data)
-      }
-      upstream.onclose = () => client.close()
-      upstream.onerror = () => client.close()
-    },
-    message: (client: ServerWebSocket<Link>, message: string | Buffer) => {
-      if (typeof message !== "string") return
-      const { upstream } = client.data
-      if (upstream?.readyState === WebSocket.OPEN) upstream.send(message)
-      else if (client.data.queue.length < 200) client.data.queue.push(message)
-      else client.close()
-    },
-    close: (client: ServerWebSocket<Link>) => {
-      client.data.upstream?.close()
-    },
+  accepts: (pathname) => pathname === "/ws",
+  connect: (client) => {
+    const queue: string[] = []
+    const upstream = new WebSocket(`ws://127.0.0.1:${corePort}`)
+    upstream.on("open", () => queue.splice(0).forEach((message) => upstream.send(message)))
+    upstream.on("message", (data, binary) => {
+      if (!binary) client.send(data.toString())
+    })
+    upstream.on("close", () => client.close())
+    upstream.on("error", () => client.close())
+    return {
+      message: (text) => {
+        if (upstream.readyState === WebSocket.OPEN) upstream.send(text)
+        else if (queue.length < 200) queue.push(text)
+        else client.close()
+      },
+      close: () => upstream.close(),
+    }
   },
 })
 
 const shutdown = async () => {
-  await server.stop(true)
+  await server.stop()
   await release()
   process.exit((await booted.shutdown()) ? 0 : 1)
 }

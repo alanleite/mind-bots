@@ -72,7 +72,7 @@ test("protocol: catalog as a query, import group and session as an action, unfol
   const sim = createSimulatedProvider(() => Promise.resolve(), "t")
   const border = createBorder({ rootId: "root", nodes: { root: { id: "root", parent: null, order: 0, title: "Map" } } }, { simulated: sim })
   await sim.observe({ act: border.act, map: () => border.state().map }, { control: true })
-  const server = startServer({ border, store: createFileStore(join(dir, "m.json")), port: 0, provider: "simulated" })
+  const server = await startServer({ border, store: createFileStore(join(dir, "m.json")), port: 0, provider: "simulated" })
   const socket = new WebSocket(`ws://127.0.0.1:${server.port}`)
   const messages: any[] = []
   const waiters: (() => void)[] = []

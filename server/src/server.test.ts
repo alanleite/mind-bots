@@ -70,9 +70,9 @@ const empty = (): CoreState => ({
   conversations: {},
 })
 
-const boot = (initial: CoreState = empty(), file = join(dir, "map.json")) => {
+const boot = async (initial: CoreState = empty(), file = join(dir, "map.json")) => {
   const border = createBorder(initial.map, { simulated: createSimulatedProvider(instant) }, initial.conversations)
-  const server = startServer({ border, store: createFileStore(file), port: 0 })
+  const server = await startServer({ border, store: createFileStore(file), port: 0 })
   running.push(server)
   return { border, server, file }
 }
@@ -101,13 +101,13 @@ const create = { type: "createNode", id: "n1", parent: "root", title: "summarize
 const start = { type: "startAgent", id: "n1", role: "lead", provider: "simulated", model: "simulated/large", group: "/simulated/new" }
 
 test("the interface receives the initial state (map and conversations) on connect", async () => {
-  const { server, border } = boot()
+  const { server, border } = await boot()
   const client = await connect(server.port)
   expect(client.messages).toEqual([{ type: "state", map: empty().map, conversations: {}, providers: [], capabilities: border.capabilities(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone }])
 })
 
 test("two interfaces receive the same events in the same order, and the local state built from events matches the server's", async () => {
-  const { server, border } = boot()
+  const { server, border } = await boot()
   const a = await connect(server.port)
   const b = await connect(server.port)
   a.send(act("1", create))
@@ -140,7 +140,7 @@ test("two interfaces receive the same events in the same order, and the local st
 })
 
 test("whoever connects later receives the current state and only the following events", async () => {
-  const { server } = boot()
+  const { server } = await boot()
   const a = await connect(server.port)
   a.send(act("1", create))
   await a.until(replied("1"))
@@ -153,7 +153,7 @@ test("whoever connects later receives the current state and only the following e
 })
 
 test("a refused action goes back only to the sender, with the id; bad messages do not bring the server down either", async () => {
-  const { server } = boot()
+  const { server } = await boot()
   const a = await connect(server.port)
   const b = await connect(server.port)
   a.send(act("x", { type: "removeNode", id: "nothing" }))
@@ -180,7 +180,7 @@ test("a refused action goes back only to the sender, with the id; bad messages d
 })
 
 test("every change is saved and the state recovered from the file is the server's", async () => {
-  const { server, border, file } = boot()
+  const { server, border, file } = await boot()
   const a = await connect(server.port)
   a.send(act("1", create))
   a.send(act("2", start))
@@ -196,20 +196,20 @@ test("every change is saved and the state recovered from the file is the server'
 })
 
 test("recovered state becomes the starting point of a new server", async () => {
-  const first = boot()
+  const first = await boot()
   const a = await connect(first.server.port)
   a.send(act("1", create))
   await a.until(replied("1"))
   await first.server.stop()
   const loaded = validateState(await createFileStore(first.file).load())
   if (!loaded.ok) throw new Error(loaded.errors.join())
-  const second = boot(loaded.state, first.file)
+  const second = await boot(loaded.state, first.file)
   const b = await connect(second.server.port)
   expect(b.messages[0]).toEqual({ type: "state", map: first.border.state().map, conversations: {}, providers: [], capabilities: first.border.capabilities(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone })
 })
 
 test("color on a hand-made text node: accepted, returned in the state and kept after a restart", async () => {
-  const first = boot()
+  const first = await boot()
   const a = await connect(first.server.port)
   a.send(act("1", create))
   a.send(act("2", { type: "setGroupColor", id: "n1", color: "purple" }))
@@ -219,7 +219,7 @@ test("color on a hand-made text node: accepted, returned in the state and kept a
   await first.server.stop()
   const loaded = validateState(await createFileStore(first.file).load())
   if (!loaded.ok) throw new Error(loaded.errors.join())
-  const second = boot(loaded.state, first.file)
+  const second = await boot(loaded.state, first.file)
   const b = await connect(second.server.port)
   expect((b.messages[0] as Extract<ServerMessage, { type: "state" }>).map.nodes.n1!.color).toBe("purple")
 })
@@ -263,7 +263,7 @@ test("a failed save is retried on the next change and shutdown fails if the stat
     saved.push(state)
   })
   const border = createBorder(empty().map, { simulated: createSimulatedProvider(instant) })
-  const server = startServer({ border, store, port: 0 })
+  const server = await startServer({ border, store, port: 0 })
   running.push(server)
   const a = await connect(server.port)
   a.send(act("1", create))
@@ -287,7 +287,7 @@ test("shutting down waits for the commands already accepted and saves the state 
   let release: () => void = () => {}
   const provider = { ...base, reply: async () => new Promise<void>((resolve) => (release = resolve)).then(() => Promise.reject(new Error("dropped"))) }
   const border = createBorder(empty().map, { simulated: provider })
-  const server = startServer({ border, store, port: 0 })
+  const server = await startServer({ border, store, port: 0 })
   running.push(server)
   const a = await connect(server.port)
   a.send(act("1", create))
@@ -305,7 +305,7 @@ test("shutting down waits for the commands already accepted and saves the state 
 })
 
 test("icon and reference of a node reach the other interface, are saved and recovered; an invalid icon is refused", async () => {
-  const { server, border, file } = boot()
+  const { server, border, file } = await boot()
   const a = await connect(server.port)
   const b = await connect(server.port)
   a.send(act("1", create))
@@ -343,7 +343,7 @@ test("streaming text: partials only for whoever follows the conversation, the fi
   }
   const timers: (() => void)[] = []
   const border = createBorder(initial.map, { fake: provider as never })
-  const server = startServer({ border, store: createFileStore(join(dir, "stream.json")), port: 0, schedule: (run) => void timers.push(run) })
+  const server = await startServer({ border, store: createFileStore(join(dir, "stream.json")), port: 0, schedule: (run) => void timers.push(run) })
   running.push(server)
   const a = await connect(server.port)
   const b = await connect(server.port)
@@ -399,7 +399,7 @@ test("streaming text: partials only for whoever follows the conversation, the fi
 })
 
 test("models query: a searchable list for whoever asked; a provider without the capability returns refused with models-unsupported", async () => {
-  const { server } = boot()
+  const { server } = await boot()
   const client = await connect(server.port)
   client.send({ type: "models", id: "M-0", provider: "simulated", request: { limit: "abc", cursor: "1.5" } })
   await client.until((messages) => messages.some((m) => m.type === "refused" && m.id === "M-0"))
@@ -413,7 +413,7 @@ test("models query: a searchable list for whoever asked; a provider without the 
     page: { models: [{ ref: "simulated/small", title: "Simulated small", reasoning: ["none", "max"] }] },
   })
   const { models: _, ...bare } = createSimulatedProvider(instant)
-  const other = startServer({ border: createBorder(empty().map, { simulated: bare }), store: createFileStore(join(dir, "other.json")), port: 0, provider: "simulated" })
+  const other = await startServer({ border: createBorder(empty().map, { simulated: bare }), store: createFileStore(join(dir, "other.json")), port: 0, provider: "simulated" })
   running.push(other)
   const second = await connect(other.port)
   second.send({ type: "models", id: "M-2" })
@@ -425,7 +425,7 @@ test("the choice of model and level of the session is saved and comes back after
   const { createSqliteStore } = await import("./sqlite-store")
   for (const store of [createFileStore(join(dir, "selection.json")), createSqliteStore(join(dir, "selection.db"))]) {
     const border = createBorder(empty().map, { simulated: createSimulatedProvider(instant) })
-    const server = startServer({ border, store, port: 0, provider: "simulated" })
+    const server = await startServer({ border, store, port: 0, provider: "simulated" })
     const client = await connect(server.port)
     client.send(act("1", create))
     client.send(act("2", { ...start, model: "simulated/small", reasoning: "none" }))
@@ -444,7 +444,7 @@ test("the choice of model and level of the session is saved and comes back after
 
 test("several providers on the same server: the initial state lists the providers and the catalog answers for the requested provider, with the first as default", async () => {
   const border = createBorder(empty().map, { simulated: createSimulatedProvider(instant), other: createSimulatedProvider(instant) })
-  const server = startServer({ border, store: createFileStore(join(dir, "several.json")), port: 0, provider: "simulated", providers: ["simulated", "other"] })
+  const server = await startServer({ border, store: createFileStore(join(dir, "several.json")), port: 0, provider: "simulated", providers: ["simulated", "other"] })
   running.push(server)
   const client = await connect(server.port)
   expect(client.messages[0]).toMatchObject({ type: "state", providers: ["simulated", "other"] })
@@ -477,7 +477,7 @@ test("the state says, per provider, the optional capabilities it offers in this 
   const reading = ["catalog", "import"]
   const stateOf = async (providers: Record<string, Provider>, name: string) => {
     const border = createBorder(empty().map, providers)
-    const server = startServer({ border, store: createFileStore(join(dir, `${name}.json`)), port: 0, provider: Object.keys(providers)[0], providers: Object.keys(providers) })
+    const server = await startServer({ border, store: createFileStore(join(dir, `${name}.json`)), port: 0, provider: Object.keys(providers)[0], providers: Object.keys(providers) })
     running.push(server)
     const client = await connect(server.port)
     return client.messages[0] as Extract<ServerMessage, { type: "state" }>
