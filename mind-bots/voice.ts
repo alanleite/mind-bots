@@ -1,5 +1,5 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { engineDir, engineEntries, modelFile, release, sampleRate, transcribe, transcribeConfig, warm } from "../front/transcribe"
 
 export type Download = { name: string; url: string; sha256: string; bytes: number }
@@ -138,21 +138,71 @@ export const install = async (dir: string, work: Plan): Promise<void> => {
   }
 }
 
-export const ask = (question: string): boolean => {
-  const answer = (prompt(`${question} [Y/n]`) ?? "n").trim().toLowerCase()
-  return answer === "" || answer === "y" || answer === "yes"
+export const readLine = async (): Promise<string | null> => {
+  const reader = Bun.stdin.stream().getReader()
+  const decoder = new TextDecoder()
+  let text = ""
+  try {
+    for (;;) {
+      const chunk = await reader.read()
+      if (chunk.done) return text === "" ? null : text
+      text += decoder.decode(chunk.value, { stream: true })
+      const end = text.indexOf("\n")
+      if (end >= 0) return text.slice(0, end)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+}
+
+export const ask = async (question: string): Promise<boolean> => {
+  for (;;) {
+    process.stdout.write(`${question} [Y/n] `)
+    const line = await readLine()
+    if (line === null) {
+      process.stdout.write("\n")
+      return false
+    }
+    const answer = line.trim().toLowerCase()
+    if (answer === "" || answer === "y" || answer === "yes") return true
+    if (answer === "n" || answer === "no") return false
+  }
 }
 
 export const offer = (work: Plan): string =>
   `Voice dictation needs a one-time download: ${work.missing.map((item) => `${item.name} ${sizeLabel(item.bytes)}`).join(" and ")}.`
 
-const verify = async (dir: string): Promise<boolean> => {
-  console.log("Checking the engine with the model (the first load can take a while)")
-  const config = transcribeConfig({}, dir)
+export const engineProblem = async (dir: string): Promise<string | null> => {
+  const config = transcribeConfig(process.env, dir)
   const failure = await warm(config)
   const test = failure ? null : await transcribe(new Uint8Array(sampleRate * 2), config)
   await release()
-  const problem = failure ?? (test && !test.ok && test.status !== 422 ? test.error : null)
+  return failure ?? (test && !test.ok && test.status !== 422 ? test.error : null)
+}
+
+const selfCommand = (): string[] => (basename(process.execPath).startsWith("bun") ? [process.execPath, Bun.main] : [process.execPath])
+
+export const checkEngine = async (dir: string, progress: (seconds: number) => void): Promise<string | null> => {
+  const child = Bun.spawn([...selfCommand(), "__check-engine", dir], { stdin: "ignore", stdout: "pipe", stderr: "ignore" })
+  const started = Date.now()
+  const timer = setInterval(() => progress(Math.round((Date.now() - started) / 1000)), 1000)
+  const [output, code] = await Promise.all([new Response(child.stdout).text(), child.exited])
+  clearInterval(timer)
+  try {
+    return (JSON.parse(output.trim().split("\n").pop() ?? "") as { problem: string | null }).problem
+  } catch {
+    return `the engine check stopped without an answer (exit ${code})`
+  }
+}
+
+const verify = async (dir: string): Promise<boolean> => {
+  const tty = process.stdout.isTTY === true
+  console.log("Checking the engine with the model. The first check on this program compiles GPU kernels once and can take a minute or more; later runs take a second.")
+  const problem = await checkEngine(dir, (seconds) => {
+    if (tty) process.stdout.write(`\r  still working: ${seconds}s\u001b[K`)
+    else if (seconds % 10 === 0) console.log(`  still working: ${seconds}s`)
+  })
+  if (tty) process.stdout.write("\r\u001b[K")
   if (problem) console.error(`Voice dictation will not work: ${problem}`)
   return problem === null
 }
@@ -171,7 +221,7 @@ export const setup = async (data: string, yes: boolean, firstRun: boolean): Prom
     return
   }
   console.log(`${offer(work)} They go into ${dir}, are checked by sha256 and need no other program.`)
-  if (!yes && !ask("Download now?")) {
+  if (!yes && !(await ask("Download now?"))) {
     if (firstRun) markSkipped(dir, true)
     console.log("Skipped. Run `mind-bots setup` whenever you want dictation; everything else works without it.")
     return
