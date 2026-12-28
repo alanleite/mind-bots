@@ -32,7 +32,7 @@ export type TailState = {
   mode?: string
 }
 
-export type StreamRequest = { tool: string; input: Record<string, any>; agent: string; text: string; suggestions?: Line[] }
+export type StreamRequest = { tool: string; input: Record<string, any>; agent: string; text: string; note?: string; suggestions?: Line[] }
 
 export const bypass = "bypassPermissions"
 
@@ -45,10 +45,23 @@ export const claudeModes: ModeInfo[] = [
   { ref: bypass, title: "Bypass permissions", description: "Runs every tool without asking, including commands and edits outside the folder", danger: true },
 ]
 
-const safeModes = new Set(claudeModes.filter((mode) => !mode.danger).map((mode) => mode.ref))
+const shellWords = new Set(["if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac", "function", "select", "time", "!", "{", "}", "[[", "coproc"])
 
-export const safeSuggestions = (raw: unknown): Line[] =>
-  (Array.isArray(raw) ? raw : []).filter((item: unknown): item is Line => item !== null && typeof item === "object" && ((item as Line).type !== "setMode" || safeModes.has(String((item as Line).mode))))
+const simpleCommand = (part: string) => /^[A-Za-z0-9_./:=,@%+-]+( [A-Za-z0-9_./:=,@%+-]+)*$/.test(part) && !shellWords.has(part.split(" ")[0]!)
+
+const commandParts = (rule: Line): Line[] => {
+  if (rule?.toolName !== "Bash" || typeof rule.ruleContent !== "string") return [rule]
+  const parts = rule.ruleContent.trim().split(/ *(?:&&|\|\||;|\|) */)
+  return parts.length > 1 && parts.every(simpleCommand) ? [rule, ...parts.map((part: string) => ({ toolName: "Bash", ruleContent: part }))] : [rule]
+}
+
+export const grantable = (raw: unknown): Line[] => {
+  const all = (Array.isArray(raw) ? raw : []).filter((item: unknown): item is Line => item !== null && typeof item === "object")
+  const rules = all
+    .filter((item) => item.type === "addRules" && item.behavior === "allow" && Array.isArray(item.rules) && item.rules.length > 0)
+    .map((item) => ({ ...item, rules: item.rules.flatMap(commandParts) }))
+  return rules.length > 0 ? rules : all.filter((item) => item.type === "addDirectories" && Array.isArray(item.directories) && item.directories.length > 0)
+}
 
 
 export const openFor = (state: StreamState, agent: string): boolean => Object.values(state.requests).some((request) => request.agent === agent)
@@ -87,6 +100,10 @@ const modeOf = (line: Line): string | undefined => (line.type === "user" && type
 const timeOf = (line: Line) => (typeof line.timestamp === "string" ? Date.parse(line.timestamp) : Number.NaN)
 
 const interruption = /^\[Request interrupted by user/
+
+export const interruptedNote = "The turn was interrupted."
+
+const filler = (line: Line, text: string) => line.message?.model === "<synthetic>" && text.trim() === "No response requested."
 
 const blocks = (content: unknown): Line[] =>
   typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content.filter((block) => block !== null && typeof block === "object") : []
@@ -297,7 +314,10 @@ export const translateLines = (state: TailState, ref: string, lines: Line[], win
       events.push({ type: "userSaid", agentRef: ref, text: said.text, ...(said.files.length > 0 ? { files: said.files } : {}), ...(id !== undefined ? { harnessId: id } : {}) })
       continue
     }
-    if (line.type === "user" && joined(line.message?.content).trim().match(interruption)) ended = true
+    if (line.type === "user" && joined(line.message?.content).trim().match(interruption)) {
+      ended = true
+      events.push({ type: "agentNote", agentRef: ref, text: interruptedNote, ...(typeof line.uuid === "string" ? { harnessId: line.uuid } : {}) })
+    }
     if (line.type === "user") {
       for (const block of blocks(line.message?.content)) {
         if (block.type !== "tool_result" || typeof block.tool_use_id !== "string") continue
@@ -326,7 +346,7 @@ export const translateLines = (state: TailState, ref: string, lines: Line[], win
         const id = typeof message.id === "string" ? message.id : String(line.uuid ?? "")
         const ordinal = current.texts[id] ?? 0
         current = { ...current, texts: { ...Object.fromEntries(Object.entries(current.texts).slice(-50)), [id]: ordinal + 1 } }
-        if (block.text.trim() !== "") events.push({ type: "agentSaid", agentRef: ref, text: block.text, messageId: `${id}:${ordinal}` })
+        if (block.text.trim() !== "" && !filler(line, block.text)) events.push({ type: "agentSaid", agentRef: ref, text: block.text, messageId: `${id}:${ordinal}` })
       }
       if (block.type === "tool_use" && typeof block.name === "string") {
         const tasks = toolName(block.name) === "TodoWrite" ? todosOf(block.input) : undefined
@@ -358,6 +378,7 @@ export const historyOf = (lines: Line[], local: LocalFiles = noFiles): HarnessMe
       continue
     }
     if (line.type === "user") {
+      if (joined(line.message?.content).trim().match(interruption)) messages.push({ from: "system", text: interruptedNote, ...(typeof line.uuid === "string" ? { harnessId: line.uuid } : {}) })
       for (const block of blocks(line.message?.content)) {
         if (block.type !== "tool_result" || typeof block.tool_use_id !== "string") continue
         const found = pending.get(block.tool_use_id)
@@ -370,7 +391,7 @@ export const historyOf = (lines: Line[], local: LocalFiles = noFiles): HarnessMe
     }
     if (line.type !== "assistant") continue
     for (const block of blocks(line.message?.content)) {
-      if (block.type === "text" && typeof block.text === "string" && block.text.trim() !== "") messages.push({ from: "agent", text: block.text })
+      if (block.type === "text" && typeof block.text === "string" && block.text.trim() !== "" && !filler(line, block.text)) messages.push({ from: "agent", text: block.text })
       if (block.type === "tool_use" && typeof block.name === "string" && typeof block.id === "string" && !isTodo(block.name)) {
         const call: PendingTool = { name: block.name, kind: toolActivity(block.name, block.input).kind, input: block.input !== null && typeof block.input === "object" ? block.input : {} }
         const tool = started(block.id, call)
@@ -392,14 +413,47 @@ export const mentionsOf = (lines: Line[], directory: string): Mention[] =>
 
 export const initialStream = (): StreamState => ({ blocks: {}, ordinals: {}, texts: {}, requests: {}, background: 0 })
 
-const requestText = (request: Line) => {
-  const tool = String(request.display_name ?? request.tool_name ?? "tool")
+const argumentLimit = 600
+
+const clipped = (text: string) => (text.length > argumentLimit ? `${text.slice(0, argumentLimit - 1)}…` : text)
+
+const textField = (input: Line, keys: string[]) => keys.map((key) => input[key]).find((value): value is string => typeof value === "string" && value.trim() !== "")
+
+const argumentsOf = (input: Line, skip: string[]) => {
+  const rest = Object.fromEntries(Object.entries(input).filter(([key]) => !skip.includes(key)))
+  return Object.keys(rest).length === 0 ? "" : JSON.stringify(rest)
+}
+
+const requestTarget = (tool: string, input: Line): string => {
+  if (tool.startsWith("mcp__")) return argumentsOf(input, [])
+  const pattern = textField(input, ["pattern"])
+  const folder = textField(input, ["path"])
+  if (pattern !== undefined) return folder !== undefined ? `${pattern} in ${folder}` : pattern
+  return textField(input, ["command", "file_path", "notebook_path", "url", "query", "path", "prompt"]) ?? argumentsOf(input, ["description"])
+}
+
+const toolTitle = (request: Line) => {
+  const name = String(request.tool_name ?? "")
+  const shown = String(request.display_name ?? (name !== "" ? toolName(name) : "tool"))
+  const server = name.startsWith("mcp__") ? name.split("__")[1] : undefined
+  return server !== undefined && server !== "" ? `${shown} (MCP ${server})` : shown
+}
+
+export const requestText = (request: Line) => {
   if (request.tool_name === "AskUserQuestion" && Array.isArray(request.input?.questions))
     return request.input.questions
       .map((question: Line) => [String(question.question ?? ""), ...(Array.isArray(question.options) ? question.options.map((option: Line) => `- ${String(option.label ?? "")}`) : [])].join("\n"))
       .join("\n\n")
-  const detail = typeof request.description === "string" && request.description !== "" ? request.description : typeof request.input?.command === "string" ? request.input.command : ""
-  return detail === "" ? tool : `${tool}: ${detail}`
+  const input: Line = request.input !== null && typeof request.input === "object" ? request.input : {}
+  const target = clipped(requestTarget(String(request.tool_name ?? ""), input))
+  return target === "" ? toolTitle(request) : `${toolTitle(request)}: ${target}`
+}
+
+export const requestNote = (request: Line): string | undefined => {
+  if (request.tool_name === "AskUserQuestion") return undefined
+  const description = typeof request.description === "string" ? request.description.trim() : ""
+  const input: Line = request.input !== null && typeof request.input === "object" ? request.input : {}
+  return description === "" || description === clipped(requestTarget(String(request.tool_name ?? ""), input)) ? undefined : description
 }
 
 export const requestKind = (tool: string): RequestKind => (tool === "AskUserQuestion" ? "question" : "permission")
@@ -439,12 +493,13 @@ export const translateStream = (state: StreamState, ref: string, message: Line):
     const request = message.request
     const tool = String(request.tool_name ?? "")
     const agent = typeof request.agent_id === "string" && request.agent_id !== "" ? subagentRef(ref, request.agent_id) : ref
-    const suggestions = safeSuggestions(request.permission_suggestions)
+    const suggestions = grantable(request.permission_suggestions)
     const always = requestKind(tool) === "permission" && suggestions.length > 0
+    const note = requestNote(request)
     return {
-      state: { ...state, requests: { ...state.requests, [message.request_id]: { tool, input: request.input ?? {}, agent, text: requestText(request), ...(always ? { suggestions } : {}) } } },
+      state: { ...state, requests: { ...state.requests, [message.request_id]: { tool, input: request.input ?? {}, agent, text: requestText(request), ...(note ? { note } : {}), ...(always ? { suggestions } : {}) } } },
       events: [
-        { type: "agentAsked", agentRef: agent, requestId: message.request_id, kind: requestKind(tool), text: requestText(request), ...(always ? { always: true as const } : {}) },
+        { type: "agentAsked", agentRef: agent, requestId: message.request_id, kind: requestKind(tool), text: requestText(request), ...(always ? { always: true as const } : {}), ...(note ? { note } : {}) },
         { type: "agentStateChanged", agentRef: agent, state: "waiting_user" },
         { type: "agentActivity", agentRef: agent, activity: tool === "AskUserQuestion" ? "waiting for an answer" : `waiting for permission: ${String(request.display_name ?? tool)}`, kind: "waiting" },
       ],
@@ -465,6 +520,20 @@ export const translateStream = (state: StreamState, ref: string, message: Line):
   return { state, events: [] }
 }
 
+const stoppedNote = "The map's server stopped, which also stopped Claude Code (and any subagent still running)."
+
+export const stopEvents = (ref: string, requests: Record<string, StreamRequest>, cut: boolean, active: string[], onMap: (agent: string) => boolean): ProviderEvent[] => {
+  const open = Object.entries(requests).map(([requestId, request]): [string, string, string] => [requestId, onMap(request.agent) ? request.agent : ref, request.text.split("\n")[0]!])
+  return [
+    ...open.flatMap(([requestId, agent, text]): ProviderEvent[] => [
+      { type: "agentRequestClosed", agentRef: agent, requestId },
+      { type: "agentNote", agentRef: agent, text: `${stoppedNote} This request was waiting for you and was closed without an answer: ${text}` },
+    ]),
+    ...(cut ? [{ type: "agentNote" as const, agentRef: ref, text: `${stoppedNote} The turn did not finish and the reply in progress was lost; send a message to continue.` }] : []),
+    ...[...new Set([...open.map(([, agent]) => agent), ...active, ref])].map((agentRef): ProviderEvent => ({ type: "agentStateChanged", agentRef, state: "idle" })),
+  ]
+}
+
 export const sessionPermissions = (suggestions: Line[] = []): Line[] => suggestions.map((suggestion) => ({ ...suggestion, destination: "session" }))
 
 export type Grants = { rules: string[]; dirs: string[] }
@@ -482,7 +551,7 @@ export const grantsOf = (updates: Line[], known: Grants = { rules: [], dirs: [] 
     return grants
   }, known)
 
-export const grantedMode = (updates: Line[]): string | undefined => updates.findLast((update) => update.type === "setMode" && typeof update.mode === "string" && update.mode !== "")?.mode
+export const grantSettings = (grants: Grants) => ({ permissions: { allow: grants.rules, additionalDirectories: grants.dirs } })
 
 export const grantArgs = (grants: Grants | undefined): string[] => [...(grants && grants.rules.length > 0 ? ["--allowedTools", ...grants.rules] : []), ...(grants?.dirs ?? []).flatMap((dir) => ["--add-dir", dir])]
 

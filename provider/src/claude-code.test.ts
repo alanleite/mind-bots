@@ -15,6 +15,7 @@ const B = "00000000-0000-4000-9000-000000000034"
 const C = "00000000-0000-4000-9000-000000000035"
 const SUB = "a0000000000000001"
 const cleanup: (() => void)[] = []
+let replaying = true
 
 afterEach(() => cleanup.splice(0).forEach((step) => step()))
 
@@ -28,7 +29,7 @@ const until = async (check: () => boolean, ms = 3000) => {
   }
 }
 
-type Fake = { args: string[]; cwd: string; written: Record<string, any>[]; push: (message: unknown) => void; finish: () => void; ended: boolean; killed: boolean }
+type Fake = { args: string[]; cwd: string; written: Record<string, any>[]; push: (message: unknown) => void; finish: () => void; ended: boolean; killed: boolean; replay: boolean }
 
 const fakeSpawn = (fakes: Fake[]): Spawn => (args, cwd) => {
   const items: string[] = []
@@ -51,12 +52,14 @@ const fakeSpawn = (fakes: Fake[]): Spawn => (args, cwd) => {
     },
     ended: false,
     killed: false,
+    replay: args.includes("--replay-user-messages"),
   }
   fakes.push(fake)
   const proc: Proc = {
     write: (line) => {
       const message = JSON.parse(line)
       fake.written.push(message)
+      if (message.type === "user" && fake.replay && replaying) fake.push({ ...message, isReplay: true })
       if (message.request?.subtype === "initialize")
         void Bun.file(join(fixtures, "models.json"))
           .json()
@@ -209,7 +212,7 @@ test("control through the map's own process: starts with model and level, asks p
   const run = fakes.find((fake) => fake.args.includes("--session-id"))!
   expect(run.args).toEqual(expect.arrayContaining(["--session-id", ref, "--model", "example-small-1", "--effort", "low", "--permission-prompt-tool", "stdio"]))
   expect(run.cwd).toBe(work)
-  expect(run.written[0]).toEqual({ type: "user", message: { role: "user", content: "create fixture.txt" } })
+  expect(run.written[0]).toEqual({ type: "user", uuid: expect.any(String), message: { role: "user", content: "create fixture.txt" } })
   expect(node().agent).toMatchObject({ state: "working", selection: { model: "example-small-1", reasoning: "low" }, harness: { group: { key: work }, interaction: { human: true } } })
   const file = join(project, `${ref}.jsonl`)
   appendFileSync(file, [
@@ -220,7 +223,7 @@ test("control through the map's own process: starts with model and level, asks p
   run.push({ type: "control_request", request_id: "p1", request: { subtype: "can_use_tool", tool_name: "Bash", display_name: "Bash", input: { command: "touch fixture.txt" }, description: "Create fixture.txt" } })
   await until(() => node().agent!.state === "waiting_user")
   expect(border.conversation("n1").filter((message) => message.from === "user")).toEqual([{ from: "user", text: "create fixture.txt" }])
-  expect(border.conversation("n1").at(-1)).toEqual({ from: "agent", text: "Bash: Create fixture.txt", request: { id: "p1", kind: "permission" } })
+  expect(border.conversation("n1").at(-1)).toEqual({ from: "agent", text: "Bash: touch fixture.txt", note: "Create fixture.txt", request: { id: "p1", kind: "permission" } })
   expect(await border.act({ type: "answerRequest", id: "n1", requestId: "p1", answer: "allow" })).toMatchObject({ ok: true, errors: [] })
   expect(run.written.at(-1)).toEqual({ type: "control_response", response: { subtype: "success", request_id: "p1", response: { behavior: "allow", updatedInput: { command: "touch fixture.txt" } } } })
   appendFileSync(file, `${JSON.stringify({ type: "assistant", message: { id: "m-2", model: "example-small-1", content: [{ type: "text", text: "ready" }], stop_reason: "end_turn" } })}\n`)
@@ -233,7 +236,7 @@ test("control through the map's own process: starts with model and level, asks p
   expect(await border.act({ type: "sendMessage", id: "n1", text: "again" })).toMatchObject({ ok: true, errors: [] })
   const second = fakes.at(-1)!
   expect(second.args).toEqual(expect.arrayContaining(["--resume", ref, "--model", "example-small-1", "--effort", "low"]))
-  expect(second.written[0]).toEqual({ type: "user", message: { role: "user", content: "again" } })
+  expect(second.written[0]).toEqual({ type: "user", uuid: expect.any(String), message: { role: "user", content: "again" } })
   expect(node().agent!.state).toBe("working")
   expect(await border.act({ type: "interruptAgent", id: "n1" })).toMatchObject({ ok: true, errors: [] })
   expect(second.written.at(-1)).toMatchObject({ type: "control_request", request: { subtype: "interrupt" } })
@@ -249,8 +252,9 @@ test("control through the map's own process: starts with model and level, asks p
     errors: [expect.stringContaining(`session ${B} is open in another Claude Code process (pid 99, opencode)`)],
   })
   expect(await border.act({ type: "interruptAgent", id: `agent:${B}` })).toMatchObject({ errors: [expect.stringContaining("another Claude Code process")] })
-  expect(await border.act({ type: "loadConversation", id: `agent:${B}`, limit: 2 })).toMatchObject({ ok: true, errors: [] })
-  expect(border.conversation(`agent:${B}`).map((message) => message.from)).toEqual(["user", "agent", "system", "system"])
+  expect(await border.act({ type: "loadConversation", id: `agent:${B}`, limit: 3 })).toMatchObject({ ok: true, errors: [] })
+  expect(border.conversation(`agent:${B}`).map((message) => message.from)).toEqual(["user", "agent", "system", "system", "system"])
+  expect(border.conversation(`agent:${B}`)[2]!.text).toBe("The turn was interrupted.")
   expect(border.conversation(`agent:${B}`)[0]!.text).toBe("Write a short story about a ferry.")
 
   const models = await border.models(claudeCodeName, { search: "small" })
@@ -359,7 +363,7 @@ test("renaming a session asks the Claude Code CLI itself (rename_session through
   proc.finish()
   expect(await asking).toMatchObject({ ok: true, errors: [] })
   await until(() => title() === "Renamed from the map")
-  expect(await border.act({ type: "editTitle", id: `agent:${A}:${SUB}`, title: "x" })).toMatchObject({ errors: [expect.stringContaining("does not accept renames")] })
+  expect(await border.act({ type: "editTitle", id: `agent:${A}:${SUB}`, title: "x" })).toMatchObject({ errors: [expect.stringContaining("a Claude Code subagent's title is its task and cannot be renamed")] })
   writeFileSync(join(root, "sessions", "99.json"), JSON.stringify({ pid: 99, sessionId: B, status: "busy", entrypoint: "cli" }))
   await border.act({ type: "importSession", provider: claudeCodeName, ref: B })
   expect(await border.act({ type: "editTitle", id: `agent:${B}`, title: "x" })).toMatchObject({ errors: [expect.stringContaining(`session ${B} is open in another Claude Code process (pid 99`)] })
@@ -409,14 +413,14 @@ test("a subagent's permission request lands on the subagent node, survives the e
   await until(() => (nodes()[`agent:${sub}`]?.agent?.pending?.length ?? 0) > 0)
   expect(nodes()[`agent:${sub}`]).toMatchObject({ parent: "n1", title: "Run the check", agent: { owner: ref, state: "waiting_user", pending: [{ id: "p1", kind: "permission" }] } })
   expect(nodes().n1!.agent!.pending).toBeUndefined()
-  expect(border.conversation(`agent:${sub}`).at(-1)).toEqual({ from: "agent", text: "Bash: Run the check", request: { id: "p1", kind: "permission" } })
+  expect(border.conversation(`agent:${sub}`).at(-1)).toEqual({ from: "agent", text: "Bash: python3 -c 1", note: "Run the check", request: { id: "p1", kind: "permission" } })
 
   run.push({ type: "result", subtype: "success", is_error: false })
   await until(() => nodes().n1!.agent!.state === "idle")
   expect(nodes()[`agent:${sub}`]!.agent).toMatchObject({ state: "waiting_user", pending: [{ id: "p1" }] })
   expect(run.ended).toBe(false)
   const loaded = await provider.load!(sub, 50)
-  expect(loaded!.messages.at(-1)).toEqual({ from: "agent", text: "Bash: Run the check", request: { id: "p1", kind: "permission" } })
+  expect(loaded!.messages.at(-1)).toEqual({ from: "agent", text: "Bash: python3 -c 1", note: "Run the check", request: { id: "p1", kind: "permission" } })
 
   expect(await border.act({ type: "answerRequest", id: `agent:${sub}`, requestId: "p1", answer: "allow" })).toMatchObject({ ok: true, errors: [] })
   expect(run.written.at(-1)).toEqual({ type: "control_response", response: { subtype: "success", request_id: "p1", response: { behavior: "allow", updatedInput: { command: "python3 -c 1" } } } })
@@ -510,16 +514,17 @@ test("permission modes: chosen at start, switched live with set_permission_mode,
   expect(await border.act({ type: "answerRequest", id: "n1", requestId: "p1", answer: "always" })).toMatchObject({ ok: true, errors: [] })
   expect(run.written.find((message) => message.type === "control_response")).toEqual({
     type: "control_response",
-    response: { subtype: "success", request_id: "p1", response: { behavior: "allow", updatedInput: { command: "mkdir -p d1" }, updatedPermissions: suggestions.map((item) => ({ ...item, destination: "session" })) } },
+    response: { subtype: "success", request_id: "p1", response: { behavior: "allow", updatedInput: { command: "mkdir -p d1" }, updatedPermissions: [{ ...suggestions[0], destination: "session" }] } },
   })
-  await until(() => node().agent!.modeChoice === "acceptEdits")
+  expect(run.written.at(-1)).toMatchObject({ type: "control_request", request: { subtype: "apply_flag_settings", settings: { permissions: { allow: ["Bash(mkdir -p d1)"], additionalDirectories: [] } } } })
+  expect(node().agent!.modeChoice).toBe("default")
   run.push({ type: "result", subtype: "success", is_error: false })
   await until(() => node().agent!.state === "idle")
   run.finish()
 
   expect(await border.act({ type: "sendMessage", id: "n1", text: "again" })).toMatchObject({ ok: true, errors: [] })
   const second = fakes.at(-1)!
-  expect(second.args).toEqual(expect.arrayContaining(["--resume", ref, "--permission-mode", "acceptEdits", "--allowedTools", "Bash(mkdir -p d1)", "--add-dir", "/example/extra"]))
+  expect(second.args).toEqual(expect.arrayContaining(["--resume", ref, "--permission-mode", "default", "--allowedTools", "Bash(mkdir -p d1)"]))
   second.push({ type: "result", subtype: "success", is_error: false })
   await until(() => node().agent!.state === "idle")
   second.finish()
@@ -564,4 +569,176 @@ test("a subagent the owner ran again with the same description is told apart by 
   await until(() => nodes()[`agent:${ref}:again`] !== undefined)
   expect(nodes()[`agent:${ref}:first`]!.title).toBe("Audit the edge")
   expect(nodes()[`agent:${ref}:again`]!.title).toBe("Audit the edge (2)")
+})
+
+test("interrupting while waiting for you: a subagent's open request is denied with interrupt and the owner's turn is interrupted; a working subagent alone is refused; the tool line from the transcript does not hide the waiting", async () => {
+  const { provider, work, project, fakes } = await setup()
+  const border = createBorder(empty(), { [claudeCodeName]: provider })
+  await provider.observe!(border.host, { control: true })
+  expect(border.capabilities()[claudeCodeName]).not.toContain("messageSubagents")
+  await border.act({ type: "createNode", id: "n1", parent: "root", title: "delegate" })
+  await border.act({ type: "startAgent", id: "n1", role: "orchestrator", provider: claudeCodeName, model: "example-small-1", group: work })
+  const nodes = () => border.state().map.nodes
+  const ref = nodes().n1!.agent!.ref
+  const sub = `${ref}:x1`
+  const run = fakes.find((fake) => fake.args.includes("--session-id"))!
+  appendFileSync(join(project, `${ref}.jsonl`), `${JSON.stringify({ type: "user", uuid: "u-1", cwd: work, promptSource: "sdk", message: { role: "user", content: "delegate" } })}\n`)
+  mkdirSync(join(project, ref, "subagents"), { recursive: true })
+  writeFileSync(join(project, ref, "subagents", "agent-x1.meta.json"), JSON.stringify({ description: "Run the check" }))
+  writeFileSync(join(project, ref, "subagents", "agent-x1.jsonl"), `${JSON.stringify({ type: "user", isSidechain: true, agentId: "x1", cwd: work, message: { role: "user", content: "run the check" } })}\n`)
+  await until(() => nodes()[`agent:${sub}`] !== undefined)
+  expect(await border.act({ type: "interruptAgent", id: `agent:${sub}` })).toMatchObject({ errors: [expect.stringContaining("a Claude Code subagent cannot be stopped on its own while it works")] })
+  expect(await border.act({ type: "sendMessage", id: `agent:${sub}`, text: "hi" })).toMatchObject({ errors: ["sendMessage: Error: a Claude Code subagent takes no messages from the map; talk to the session that started it"] })
+  run.push({ type: "control_request", request_id: "p1", request: { subtype: "can_use_tool", tool_name: "Bash", display_name: "Bash", input: { command: "touch a" }, agent_id: "x1" } })
+  await until(() => nodes()[`agent:${sub}`]!.agent!.state === "waiting_user")
+  appendFileSync(join(project, ref, "subagents", "agent-x1.jsonl"), `${JSON.stringify({ type: "assistant", isSidechain: true, agentId: "x1", cwd: work, message: { id: "m-s", model: "example-small-1", content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "touch a" } }] } })}\n`)
+  await until(() => border.conversation(`agent:${sub}`).some((message) => message.tool?.id === "t1"))
+  expect(nodes()[`agent:${sub}`]!.agent).toMatchObject({ activityKind: "waiting", activity: "waiting for permission: Bash" })
+  expect(await border.act({ type: "interruptAgent", id: "n1" })).toMatchObject({ ok: true, errors: [] })
+  expect(run.written.slice(-2)).toEqual([
+    { type: "control_response", response: { subtype: "success", request_id: "p1", response: { behavior: "deny", message: "interrupted by the user on the map", interrupt: true } } },
+    expect.objectContaining({ type: "control_request", request: { subtype: "interrupt" } }),
+  ])
+  await until(() => nodes()[`agent:${sub}`]!.agent!.pending === undefined)
+  run.push({ type: "control_request", request_id: "p2", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "touch b" }, agent_id: "x1" } })
+  await until(() => nodes()[`agent:${sub}`]!.agent!.state === "waiting_user")
+  expect(await border.act({ type: "interruptAgent", id: `agent:${sub}` })).toMatchObject({ ok: true, errors: [] })
+  expect(run.written.at(-1)).toMatchObject({ type: "control_response", response: { request_id: "p2", response: { behavior: "deny", interrupt: true } } })
+  run.push({ type: "control_request", request_id: "p3", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "touch c" } } })
+  await until(() => nodes().n1!.agent!.state === "waiting_user")
+  expect(await border.act({ type: "interruptAgent", id: "n1" })).toMatchObject({ ok: true, errors: [] })
+  expect(run.written.at(-1)).toMatchObject({ type: "control_request", request: { subtype: "interrupt" } })
+  expect(nodes().n1!.agent!.pending).toEqual([{ id: "p3", kind: "permission" }])
+  run.push({ type: "control_cancel_request", request_id: "p3" })
+  await until(() => nodes().n1!.agent!.pending === undefined)
+})
+
+test("stopping the server while a turn runs and a request waits writes a note on each and leaves them idle", async () => {
+  const { provider, work, fakes } = await setup()
+  const border = createBorder(empty(), { [claudeCodeName]: provider })
+  await provider.observe!(border.host, { control: true })
+  await border.act({ type: "createNode", id: "n1", parent: "root", title: "work" })
+  await border.act({ type: "startAgent", id: "n1", role: "lead", provider: claudeCodeName, model: "example-small-1", group: work })
+  const run = fakes.find((fake) => fake.args.includes("--session-id"))!
+  run.push({ type: "control_request", request_id: "p1", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "touch a" }, description: "Make a" } })
+  await until(() => border.state().map.nodes.n1!.agent!.state === "waiting_user")
+  provider.close!()
+  expect(run.killed).toBe(true)
+  expect(border.state().map.nodes.n1!.agent).toMatchObject({ state: "idle" })
+  expect(border.state().map.nodes.n1!.agent!.pending).toBeUndefined()
+  expect(border.conversation("n1").filter((message) => message.from === "system").map((message) => message.text)).toEqual([
+    "The map's server stopped, which also stopped Claude Code (and any subagent still running). This request was waiting for you and was closed without an answer: Bash: touch a",
+    "The map's server stopped, which also stopped Claude Code (and any subagent still running). The turn did not finish and the reply in progress was lost; send a message to continue.",
+  ])
+})
+
+test("a result the CLI gives for its own notification before the map's message does not close the input; it closes once the message's own turn ends", async () => {
+  const { provider, work, fakes } = await setup()
+  const border = createBorder(empty(), { [claudeCodeName]: provider })
+  await provider.observe!(border.host, { control: true })
+  await border.act({ type: "createNode", id: "n1", parent: "root", title: "work" })
+  await border.act({ type: "startAgent", id: "n1", role: "lead", provider: claudeCodeName, model: "example-small-1", group: work })
+  const first = fakes.find((fake) => fake.args.includes("--session-id"))!
+  first.push({ type: "result", subtype: "success", is_error: false })
+  await until(() => first.ended)
+  first.finish()
+  await until(() => border.state().map.nodes.n1!.agent!.state === "idle")
+  const before = fakes.length
+  replaying = false
+  cleanup.push(() => (replaying = true))
+  await border.act({ type: "sendMessage", id: "n1", text: "again" })
+  const run = fakes.at(-1)!
+  expect(fakes.length).toBe(before + 1)
+  run.push({ type: "system", subtype: "init", permissionMode: "default" })
+  run.push({ type: "result", subtype: "success", is_error: false, result: "", origin: { kind: "task-notification" } })
+  await Bun.sleep(150)
+  expect(run.ended).toBe(false)
+  expect(border.state().map.nodes.n1!.agent!.state).toBe("working")
+  run.push({ type: "user", isReplay: true, uuid: run.written.find((message) => message.type === "user")!.uuid, message: { role: "user", content: "again" } })
+  run.push({ type: "control_request", request_id: "p1", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "touch a" } } })
+  await until(() => border.state().map.nodes.n1!.agent!.state === "waiting_user")
+  expect(await border.act({ type: "answerRequest", id: "n1", requestId: "p1", answer: "allow" })).toMatchObject({ ok: true, errors: [] })
+  expect(run.ended).toBe(false)
+  run.push({ type: "result", subtype: "success", is_error: false })
+  await until(() => run.ended)
+})
+
+test("once the server stops, a queued send is refused and what the killed process still prints is ignored; a turn still waiting for its message gets the note", async () => {
+  const { provider, work, fakes } = await setup()
+  const border = createBorder(empty(), { [claudeCodeName]: provider })
+  await provider.observe!(border.host, { control: true })
+  await border.act({ type: "createNode", id: "n1", parent: "root", title: "work" })
+  replaying = false
+  cleanup.push(() => (replaying = true))
+  await border.act({ type: "startAgent", id: "n1", role: "lead", provider: claudeCodeName, model: "example-small-1", group: work })
+  const run = fakes.find((fake) => fake.args.includes("--session-id"))!
+  run.push({ type: "result", subtype: "success", is_error: false, result: "", origin: { kind: "task-notification" } })
+  await Bun.sleep(100)
+  expect(border.state().map.nodes.n1!.agent!.state).toBe("working")
+  provider.close!()
+  expect(border.conversation("n1").at(-1)!.text).toContain("The turn did not finish")
+  run.push({ type: "control_request", request_id: "late", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "ls" } } })
+  await Bun.sleep(100)
+  expect(border.state().map.nodes.n1!.agent!.pending).toBeUndefined()
+  await expect(provider.send!(border.state().map.nodes.n1!.agent!.ref, "more")).rejects.toThrow("the map's server is stopping")
+})
+
+test("an interrupt that drops the message still waiting lets the turn end; stopping the server idles a working subagent that asked nothing", async () => {
+  const { provider, work, project, fakes } = await setup()
+  const border = createBorder(empty(), { [claudeCodeName]: provider })
+  await provider.observe!(border.host, { control: true })
+  await border.act({ type: "createNode", id: "n1", parent: "root", title: "work" })
+  replaying = false
+  cleanup.push(() => (replaying = true))
+  await border.act({ type: "startAgent", id: "n1", role: "orchestrator", provider: claudeCodeName, model: "example-small-1", group: work })
+  const nodes = () => border.state().map.nodes
+  const ref = nodes().n1!.agent!.ref
+  const run = fakes.find((fake) => fake.args.includes("--session-id"))!
+  expect(await border.act({ type: "interruptAgent", id: "n1" })).toMatchObject({ ok: true, errors: [] })
+  const interrupt = run.written.at(-1)!
+  run.push({ type: "result", subtype: "error_during_execution", is_error: true, terminal_reason: "aborted_streaming" })
+  await Bun.sleep(100)
+  expect(nodes().n1!.agent!.state).toBe("working")
+  run.push({ type: "control_response", response: { subtype: "success", request_id: interrupt.request_id, response: { still_queued: [] } } })
+  await until(() => nodes().n1!.agent!.state === "idle")
+  await until(() => run.ended)
+  run.finish()
+  replaying = true
+  await border.act({ type: "sendMessage", id: "n1", text: "delegate" })
+  const second = fakes.at(-1)!
+  appendFileSync(join(project, `${ref}.jsonl`), `${JSON.stringify({ type: "user", uuid: "u-1", cwd: work, promptSource: "sdk", message: { role: "user", content: "delegate" } })}\n`)
+  mkdirSync(join(project, ref, "subagents"), { recursive: true })
+  writeFileSync(join(project, ref, "subagents", "agent-w1.meta.json"), JSON.stringify({ description: "Work quietly" }))
+  writeFileSync(join(project, ref, "subagents", "agent-w1.jsonl"), `${JSON.stringify({ type: "user", isSidechain: true, agentId: "w1", cwd: work, message: { role: "user", content: "work" } })}\n`)
+  await until(() => nodes()[`agent:${ref}:w1`]?.agent?.state === "working")
+  provider.close!()
+  expect(second.killed).toBe(true)
+  expect(nodes()[`agent:${ref}:w1`]!.agent!.state).toBe("idle")
+  expect(nodes().n1!.agent!.state).toBe("idle")
+})
+
+test("a message replayed while an interrupt is in flight is not counted twice: a message written after the interrupt still keeps the input open", async () => {
+  const { provider, work, fakes } = await setup()
+  const border = createBorder(empty(), { [claudeCodeName]: provider })
+  await provider.observe!(border.host, { control: true })
+  await border.act({ type: "createNode", id: "n1", parent: "root", title: "work" })
+  replaying = false
+  cleanup.push(() => (replaying = true))
+  await border.act({ type: "startAgent", id: "n1", role: "lead", provider: claudeCodeName, model: "example-small-1", group: work })
+  const run = fakes.find((fake) => fake.args.includes("--session-id"))!
+  const first = run.written.find((message) => message.type === "user")!
+  expect(await border.act({ type: "interruptAgent", id: "n1" })).toMatchObject({ ok: true, errors: [] })
+  const interrupt = run.written.at(-1)!
+  run.push({ type: "user", isReplay: true, uuid: first.uuid, message: first.message })
+  await Bun.sleep(50)
+  await border.act({ type: "sendMessage", id: "n1", text: "second" })
+  const second = run.written.at(-1)!
+  run.push({ type: "control_response", response: { subtype: "success", request_id: interrupt.request_id, response: { still_queued: [] } } })
+  run.push({ type: "result", subtype: "error_during_execution", is_error: true, terminal_reason: "aborted_streaming" })
+  await Bun.sleep(150)
+  expect(run.ended).toBe(false)
+  expect(border.state().map.nodes.n1!.agent!.state).toBe("working")
+  run.push({ type: "user", isReplay: true, uuid: second.uuid, message: second.message })
+  run.push({ type: "result", subtype: "success", is_error: false })
+  await until(() => run.ended)
 })

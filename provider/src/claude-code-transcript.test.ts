@@ -3,18 +3,21 @@ import { join } from "node:path"
 import {
   claudeModels,
   grantArgs,
-  grantedMode,
   grantsOf,
   historyOf,
   initialStream,
   initialTail,
   parseLines,
   permissionReply,
+  requestNote,
+  requestText,
   projectDir,
   registryOf,
-  safeSuggestions,
+  grantable,
+  grantSettings,
   sessionPermissions,
   splitRef,
+  stopEvents,
   subagentRef,
   summarize,
   translateLines,
@@ -46,11 +49,12 @@ test("a message sent in the middle of the turn (queued_command) counts as a user
   expect(history.filter((message) => message.from !== "tool").every((message) => message.text.startsWith("text "))).toBe(true)
 })
 
-test("loaded conversation: user and agent text and the tool call with its result; reasoning and the interruption mark are left out", async () => {
+test("loaded conversation: user and agent text and the tool call with its result; reasoning is left out and the interruption becomes a note", async () => {
   const history = historyOf(await lines("permission.jsonl"))
-  expect(history.map((message) => message.from)).toEqual(["user", "tool", "agent", "user", "agent"])
+  expect(history.map((message) => message.from)).toEqual(["user", "tool", "agent", "user", "agent", "system"])
   expect(history[0]!.text).toBe("Run the bash command: touch fixture.txt")
-  expect(history.some((message) => message.text.includes("interrupted"))).toBe(false)
+  expect(history.at(-1)).toEqual({ from: "system", text: "The turn was interrupted.", harnessId: "00000000-0000-4000-8000-000000000012" })
+  expect(history.some((message) => message.text.includes("[Request interrupted"))).toBe(false)
 })
 
 test("live from the transcript: user message, model in use with its level, tool activity, agent speech with a stable id and end of turn", async () => {
@@ -100,7 +104,7 @@ test("CLI stream (stream-json) recorded in a test session: streaming text with t
     events.push(...result.events)
   }
   const asked = events.find((event) => event.type === "agentAsked")
-  expect(asked).toMatchObject({ kind: "permission", text: "Bash: Create the file fixture.txt" })
+  expect(asked).toMatchObject({ kind: "permission", text: "Bash: touch fixture.txt" })
   expect(events).toContainEqual(expect.objectContaining({ type: "agentActivity", kind: "waiting", activity: "waiting for permission: Bash" }))
   const partials = events.filter((event) => event.type === "agentTextPartial")
   const said = translateLines(initialTail(), "s1", await lines("permission.jsonl"), 1).events.flatMap((event) => (event.type === "agentSaid" ? [event.messageId] : []))
@@ -192,11 +196,11 @@ test("history keeps tool calls in order between the messages, with final state; 
 test("a permission request from a subagent goes to the subagent's ref (its agent_id); cancelling it closes it there", () => {
   const asked = translateStream(initialStream(), "s1", { type: "control_request", request_id: "p1", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "ls" }, description: "List", agent_id: "a9" } })
   expect(asked.events).toEqual([
-    { type: "agentAsked", agentRef: "s1:a9", requestId: "p1", kind: "permission", text: "Bash: List" },
+    { type: "agentAsked", agentRef: "s1:a9", requestId: "p1", kind: "permission", text: "Bash: ls", note: "List" },
     { type: "agentStateChanged", agentRef: "s1:a9", state: "waiting_user" },
     { type: "agentActivity", agentRef: "s1:a9", activity: "waiting for permission: Bash", kind: "waiting" },
   ])
-  expect(asked.state.requests.p1).toEqual({ tool: "Bash", input: { command: "ls" }, agent: "s1:a9", text: "Bash: List" })
+  expect(asked.state.requests.p1).toEqual({ tool: "Bash", input: { command: "ls" }, agent: "s1:a9", text: "Bash: ls", note: "List" })
   const mine = translateStream(asked.state, "s1", { type: "control_request", request_id: "p2", request: { subtype: "can_use_tool", tool_name: "Write", input: {} } })
   expect(mine.state.requests.p2!.agent).toBe("s1")
   expect(translateStream(mine.state, "s1", { type: "control_cancel_request", request_id: "p1" }).events).toEqual([
@@ -213,27 +217,84 @@ test("permission mode in the transcript: the summary takes the last prompt's mod
   expect(translateStream(initialStream(), "s1", { type: "system", subtype: "status", status: null, permissionMode: "acceptEdits" }).events).toEqual([{ type: "agentModeChanged", agentRef: "s1", mode: "acceptEdits" }])
 })
 
-test("always allow: every suggestion is kept to the session; rules and folders become the flags of the next process, a mode change is reported apart", () => {
+test("always allow keeps only the rules of that exact action to the session, never a mode change; the grants become settings for the running process and flags for the next one", () => {
   const suggestions = [
-    { type: "addRules", rules: [{ toolName: "Bash", ruleContent: "mkdir -p d1" }, { toolName: "WebFetch" }], behavior: "allow", destination: "localSettings" },
+    { type: "addRules", rules: [{ toolName: "Bash", ruleContent: "touch t1.txt" }, { toolName: "WebFetch" }], behavior: "allow", destination: "localSettings" },
     { type: "addDirectories", directories: ["/example/extra"], destination: "session" },
     { type: "setMode", mode: "acceptEdits", destination: "session" },
     { type: "addRules", rules: [{ toolName: "Bash", ruleContent: "rm *" }], behavior: "deny", destination: "session" },
   ]
-  const updates = sessionPermissions(suggestions)
-  expect(updates.every((update) => update.destination === "session")).toBe(true)
+  const kept = grantable(suggestions)
+  expect(kept).toEqual([suggestions[0]])
+  const updates = sessionPermissions(kept)
+  expect(updates).toEqual([{ ...suggestions[0], destination: "session" }])
   const grants = grantsOf(updates, { rules: ["Bash(mkdir -p d1)"], dirs: [] })
-  expect(grants).toEqual({ rules: ["Bash(mkdir -p d1)", "WebFetch"], dirs: ["/example/extra"] })
-  expect(grantArgs(grants)).toEqual(["--allowedTools", "Bash(mkdir -p d1)", "WebFetch", "--add-dir", "/example/extra"])
+  expect(grants).toEqual({ rules: ["Bash(mkdir -p d1)", "Bash(touch t1.txt)", "WebFetch"], dirs: [] })
+  expect(grantSettings(grants)).toEqual({ permissions: { allow: ["Bash(mkdir -p d1)", "Bash(touch t1.txt)", "WebFetch"], additionalDirectories: [] } })
+  expect(grantArgs(grants)).toEqual(["--allowedTools", "Bash(mkdir -p d1)", "Bash(touch t1.txt)", "WebFetch"])
   expect(grantArgs(undefined)).toEqual([])
-  expect(grantedMode(updates)).toBe("acceptEdits")
-  expect(permissionReply({ tool: "Bash", input: { command: "ls" }, suggestions }, "permission", "always")).toEqual({ behavior: "allow", updatedInput: { command: "ls" }, updatedPermissions: updates })
+  expect(permissionReply({ tool: "Bash", input: { command: "ls" }, suggestions: kept }, "permission", "always")).toEqual({ behavior: "allow", updatedInput: { command: "ls" }, updatedPermissions: updates })
+  for (const literal of ['echo "a && rm -rf build"', "echo a \\; rm -rf build", "echo $(rm x) && ls", "cat <<EOF | sh", "ls # x && rm -rf build", "if true; then rm -rf build; fi", "ls &&", "touch a\nrm -rf build"])
+    expect(grantable([{ type: "addRules", rules: [{ toolName: "Bash", ruleContent: literal }], behavior: "allow", destination: "localSettings" }])[0]!.rules).toEqual([{ toolName: "Bash", ruleContent: literal }])
+  expect(grantable([{ type: "addRules", rules: [{ toolName: "Bash", ruleContent: "touch a1.txt && ls" }], behavior: "allow", destination: "localSettings" }])[0]!.rules).toEqual([
+    { toolName: "Bash", ruleContent: "touch a1.txt && ls" },
+    { toolName: "Bash", ruleContent: "touch a1.txt" },
+    { toolName: "Bash", ruleContent: "ls" },
+  ])
+  const folder = grantable([{ type: "addDirectories", directories: ["/example/extra"], destination: "session" }, { type: "setMode", mode: "acceptEdits", destination: "session" }])
+  expect(grantsOf(sessionPermissions(folder))).toEqual({ rules: [], dirs: ["/example/extra"] })
 })
 
-test("a suggestion to switch to a dangerous mode never reaches always allow", () => {
-  expect(safeSuggestions([{ type: "setMode", mode: "bypassPermissions", destination: "session" }, { type: "setMode", mode: "acceptEdits", destination: "session" }, null, "x"])).toEqual([{ type: "setMode", mode: "acceptEdits", destination: "session" }])
-  const asked = translateStream(initialStream(), "s1", { type: "control_request", request_id: "p1", request: { subtype: "can_use_tool", tool_name: "Bash", input: {}, permission_suggestions: [{ type: "setMode", mode: "bypassPermissions", destination: "session" }] } })
+test("a request whose only suggestion is a mode change has no always", () => {
+  expect(grantable([{ type: "setMode", mode: "bypassPermissions", destination: "session" }, { type: "setMode", mode: "acceptEdits", destination: "session" }, null, "x"])).toEqual([])
+  const asked = translateStream(initialStream(), "s1", { type: "control_request", request_id: "p1", request: { subtype: "can_use_tool", tool_name: "Bash", input: {}, permission_suggestions: [{ type: "setMode", mode: "acceptEdits", destination: "session" }] } })
   expect(asked.events[0]).not.toHaveProperty("always")
   expect(asked.state.requests.p1).not.toHaveProperty("suggestions")
   expect(permissionReply({ tool: "AskUserQuestion", input: { questions: [{ question: "Word?" }] } }, "question", "always")).toEqual({ behavior: "allow", updatedInput: { questions: [{ question: "Word?" }], answers: { "Word?": "always" } } })
+})
+
+test("a permission request shows the real command, file, address or MCP arguments, with the model's description apart", () => {
+  expect(requestText({ tool_name: "Bash", input: { command: "touch r.txt && ls", description: "Create r.txt" }, description: "Create r.txt" })).toBe("Bash: touch r.txt && ls")
+  expect(requestNote({ tool_name: "Bash", input: { command: "touch r.txt && ls", description: "Create r.txt" }, description: "Create r.txt" })).toBe("Create r.txt")
+  expect(requestNote({ tool_name: "Bash", input: { command: "ls" } })).toBeUndefined()
+  expect(requestText({ tool_name: "Read", input: { file_path: "/etc/hosts" } })).toBe("Read: /etc/hosts")
+  expect(requestText({ tool_name: "WebFetch", input: { url: "https://example.com", prompt: "title" } })).toBe("WebFetch: https://example.com")
+  expect(requestText({ tool_name: "Grep", input: { pattern: "TODO", path: "/src" } })).toBe("Grep: TODO in /src")
+  expect(requestText({ tool_name: "mcp__qa__shout", display_name: "Shout", input: { text: "hi", times: 2 } })).toBe('Shout (MCP qa): {"text":"hi","times":2}')
+  expect(requestText({ tool_name: "mcp__qa__ping", input: {} })).toBe("ping (MCP qa)")
+  expect(requestText({ tool_name: "Bash", input: { command: "x".repeat(700) } })).toBe(`Bash: ${"x".repeat(599)}…`)
+})
+
+test("the CLI's own filler after an interruption is left out, and the interruption becomes a note live and in the history", () => {
+  const lines = [
+    { type: "assistant", message: { id: "m-1", model: "example-small-1", content: [{ type: "text", text: "Once upon a ti" }] } },
+    { type: "user", uuid: "u-int", message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user]" }] } },
+    { type: "assistant", message: { id: "m-2", model: "<synthetic>", content: [{ type: "text", text: "No response requested." }], stop_reason: "stop_sequence" } },
+  ]
+  const live = translateLines(initialTail(), "s1", lines, 200_000).events
+  expect(live.filter((event) => event.type === "agentSaid" || event.type === "agentNote").map((event) => [event.type, (event as { text: string }).text])).toEqual([
+    ["agentSaid", "Once upon a ti"],
+    ["agentNote", "The turn was interrupted."],
+  ])
+  expect(historyOf(lines)).toEqual([{ from: "agent", text: "Once upon a ti" }, { from: "system", text: "The turn was interrupted.", harnessId: "u-int" }])
+})
+
+test("stopping the server: a note on each open request (on the owner when the asking subagent is not on the map), one on a cut turn, and idle for all of them", () => {
+  const requests = {
+    p1: { tool: "Bash", input: {}, agent: "s1:a1", text: "Bash: touch a\nmore" },
+    p2: { tool: "Bash", input: {}, agent: "s1:gone", text: "Bash: touch b" },
+  }
+  const events = stopEvents("s1", requests, true, ["s1:a2"], (agent) => agent !== "s1:gone")
+  const stopped = "The map's server stopped, which also stopped Claude Code (and any subagent still running)."
+  expect(events).toEqual([
+    { type: "agentRequestClosed", agentRef: "s1:a1", requestId: "p1" },
+    { type: "agentNote", agentRef: "s1:a1", text: `${stopped} This request was waiting for you and was closed without an answer: Bash: touch a` },
+    { type: "agentRequestClosed", agentRef: "s1", requestId: "p2" },
+    { type: "agentNote", agentRef: "s1", text: `${stopped} This request was waiting for you and was closed without an answer: Bash: touch b` },
+    { type: "agentNote", agentRef: "s1", text: `${stopped} The turn did not finish and the reply in progress was lost; send a message to continue.` },
+    { type: "agentStateChanged", agentRef: "s1:a1", state: "idle" },
+    { type: "agentStateChanged", agentRef: "s1", state: "idle" },
+    { type: "agentStateChanged", agentRef: "s1:a2", state: "idle" },
+  ])
+  expect(stopEvents("s1", {}, false, [], () => true)).toEqual([{ type: "agentStateChanged", agentRef: "s1", state: "idle" }])
 })
