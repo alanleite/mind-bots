@@ -416,7 +416,7 @@ test("a subagent's permission request lands on the subagent node, survives the e
   expect(nodes()[`agent:${sub}`]!.agent).toMatchObject({ state: "waiting_user", pending: [{ id: "p1" }] })
   expect(run.ended).toBe(false)
   const loaded = await provider.load!(sub, 50)
-  expect(loaded!.messages.at(-1)).toEqual({ from: "agent", text: "waiting for permission: Bash", request: { id: "p1", kind: "permission" } })
+  expect(loaded!.messages.at(-1)).toEqual({ from: "agent", text: "Bash: Run the check", request: { id: "p1", kind: "permission" } })
 
   expect(await border.act({ type: "answerRequest", id: `agent:${sub}`, requestId: "p1", answer: "allow" })).toMatchObject({ ok: true, errors: [] })
   expect(run.written.at(-1)).toEqual({ type: "control_response", response: { subtype: "success", request_id: "p1", response: { behavior: "allow", updatedInput: { command: "python3 -c 1" } } } })
@@ -450,4 +450,27 @@ test("subagent state follows the CLI's meta file: working while it has not finis
   await until(() => nodes()[`agent:${ref}:y1`]?.agent?.state === "working")
   writeFileSync(join(project, ref, "subagents", "agent-y1.meta.json"), JSON.stringify({ description: "Look around", requestShape: "foreground", finished: true }))
   await until(() => nodes()[`agent:${ref}:y1`]?.agent?.state === "done")
+  run.push({ type: "control_request", request_id: "p5", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "ls" }, agent_id: "y1" } })
+  await until(() => (nodes()[`agent:${ref}:y1`]!.agent!.pending?.length ?? 0) > 0)
+  expect(nodes()[`agent:${ref}:y1`]!.agent).toMatchObject({ state: "waiting_user", pending: [{ id: "p5", kind: "permission" }] })
+})
+
+test("a request of the owner still open when its turn ends keeps it waiting; when the CLI cancels it the owner goes idle and the input closes", async () => {
+  const { provider, work, fakes } = await setup()
+  const border = createBorder(empty(), { [claudeCodeName]: provider })
+  await provider.observe!(border.host, { control: true })
+  await border.act({ type: "createNode", id: "n1", parent: "root", title: "work" })
+  await border.act({ type: "startAgent", id: "n1", role: "lead", provider: claudeCodeName, model: "example-small-1", group: work })
+  const agent = () => border.state().map.nodes.n1!.agent!
+  const run = fakes.find((fake) => fake.args.includes("--session-id"))!
+  run.push({ type: "control_request", request_id: "p1", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "ls" } } })
+  await until(() => agent().state === "waiting_user")
+  run.push({ type: "result", subtype: "success", is_error: false })
+  await Bun.sleep(150)
+  expect(agent()).toMatchObject({ state: "waiting_user", pending: [{ id: "p1" }] })
+  expect(run.ended).toBe(false)
+  run.push({ type: "control_cancel_request", request_id: "p1" })
+  await until(() => agent().state === "idle")
+  expect(agent().pending).toBeUndefined()
+  expect(run.ended).toBe(true)
 })

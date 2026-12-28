@@ -2276,7 +2276,14 @@ export const createSessionModal = (deps: Deps): SessionModal => {
       refresh()
       return true
     }
-    if (action.type === "answerRequest" && sentAnswers.delete(action.requestId)) signatures.needs = ""
+    if (action.type === "answerRequest" && sentAnswers.delete(action.requestId)) {
+      signatures.needs = ""
+      if (current && action.id !== current) {
+        notice = { text: error, tone: "error" }
+        refresh()
+        return true
+      }
+    }
     if (!current || action.id !== current) return false
     if (action.type === "untrack" && /follows its folder|acompanhad[ao] pelo grupo/.test(error)) {
       notice = { text: t("modal.untrackGroup", { error }), tone: "error" }

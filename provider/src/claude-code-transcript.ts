@@ -30,7 +30,7 @@ export type TailState = {
   reasoning?: string
 }
 
-export type StreamRequest = { tool: string; input: Record<string, any>; agent: string }
+export type StreamRequest = { tool: string; input: Record<string, any>; agent: string; text: string }
 
 export const openFor = (state: StreamState, agent: string): boolean => Object.values(state.requests).some((request) => request.agent === agent)
 
@@ -411,7 +411,7 @@ export const translateStream = (state: StreamState, ref: string, message: Line):
     const tool = String(request.tool_name ?? "")
     const agent = typeof request.agent_id === "string" && request.agent_id !== "" ? subagentRef(ref, request.agent_id) : ref
     return {
-      state: { ...state, requests: { ...state.requests, [message.request_id]: { tool, input: request.input ?? {}, agent } } },
+      state: { ...state, requests: { ...state.requests, [message.request_id]: { tool, input: request.input ?? {}, agent, text: requestText(request) } } },
       events: [
         { type: "agentAsked", agentRef: agent, requestId: message.request_id, kind: requestKind(tool), text: requestText(request) },
         { type: "agentStateChanged", agentRef: agent, state: "waiting_user" },

@@ -235,9 +235,9 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
   const isRunning = (entry: Entry): boolean => {
     if (entry.parent !== undefined) {
       const run = runs.get(entry.parent)
-      if (run && openFor(run.stream, entry.ref)) return true
+      if (run) return openFor(run.stream, entry.ref) || (entry.finished !== true && (run.busy || run.stream.background > 0))
       const parent = entries.get(entry.parent)
-      return entry.finished !== true && parent !== undefined && (run ? run.busy || run.stream.background > 0 : isRunning(parent))
+      return entry.finished !== true && parent !== undefined && isRunning(parent)
     }
     const run = runs.get(entry.ref)
     if (run) return run.busy
@@ -417,7 +417,7 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
   const quiet = (run: Run) => run.stream.background === 0 && Object.keys(run.stream.requests).length === 0
 
   const finishTurn = (run: Run) => {
-    run.busy = false
+    if (run.busy || runs.get(run.ref) !== run) return
     if (!openFor(run.stream, run.ref)) setState(run.ref, "idle")
     syncSubagents(run.ref)
     if (quiet(run)) endInput(run)
@@ -442,6 +442,20 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
     return events.map((event) => ("agentRef" in event && away.has(event.agentRef) ? { ...event, agentRef: run.ref } : event))
   }
 
+  const settle = (run: Run, agent: string) => {
+    if (openFor(run.stream, agent)) return
+    const entry = entries.get(agent)
+    const next: AgentState = agent !== run.ref ? (entry ? stateOf(entry) : "working") : run.busy ? "working" : "idle"
+    emit([{ type: "agentStateChanged", agentRef: agent, state: next }])
+    if (quiet(run) && !run.busy) endInput(run)
+  }
+
+  const revived = (events: ProviderEvent[]): ProviderEvent[] =>
+    events.flatMap((event) => {
+      const agent = event.type === "agentAsked" && host ? nodeOfSession(host.map(), event.agentRef)?.agent : undefined
+      return agent && (agent.state === "done" || agent.state === "failed") ? [{ type: "agentStateChanged" as const, agentRef: event.agentRef, state: "working" as const }, event] : [event]
+    })
+
   const closeAll = (run: Run, why: string) => {
     const open = Object.entries(run.stream.requests)
     run.stream = { ...run.stream, requests: {} }
@@ -461,6 +475,7 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
         } catch {
           continue
         }
+        const cancelled = message.type === "control_cancel_request" && typeof message.request_id === "string" ? run.stream.requests[message.request_id] : undefined
         const translated = translateStream(run.stream, ref, message)
         run.stream = translated.state
         if (!run.busy && (message.type === "assistant" || message.type === "stream_event")) {
@@ -468,8 +483,12 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
           setState(ref, "working")
           syncSubagents(ref)
         }
-        emit(message.type === "control_request" ? await routed(run, translated.events) : translated.events)
+        if (cancelled) {
+          emit(translated.events.filter((event) => event.type !== "agentStateChanged"))
+          settle(run, cancelled.agent)
+        } else emit(message.type === "control_request" ? revived(await routed(run, translated.events)) : translated.events)
         if (message.type === "result") {
+          run.busy = false
           if (message.is_error === true && message.terminal_reason !== "aborted_streaming")
             emit([{ type: "agentActivity", agentRef: ref, activity: `turn failed: ${String(message.result ?? message.terminal_reason ?? message.subtype ?? "error")}` }])
           void queue(() => readTail(ref))
@@ -486,10 +505,12 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
       .finally(async () => {
         await proc.exited.catch(() => undefined)
         closeAll(run, "the Claude Code process ended before the answer; the request was closed")
+        run.busy = false
         if (runs.get(ref) !== run) return
         runs.delete(ref)
         await queue(() => readTail(ref)).catch(() => undefined)
-        if (run.busy) setState(ref, "idle")
+        if (runs.has(ref)) return
+        setState(ref, "idle")
         syncSubagents(ref)
       })
     return run
@@ -618,12 +639,19 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
         return
       }
       const { [requestId]: _, ...requests } = run.stream.requests
+      try {
+        run.proc.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: requestId, response: permissionReply(request, kind, answer) } }))
+      } catch (error) {
+        run.stream = { ...run.stream, requests }
+        emit([
+          { type: "agentRequestClosed", agentRef: request.agent, requestId },
+          { type: "agentActivity", agentRef: request.agent, activity: `the answer could not reach Claude Code (${String(error)}); the request was closed` },
+        ])
+        return
+      }
       run.stream = { ...run.stream, requests }
-      run.proc.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: requestId, response: permissionReply(request, kind, answer) } }))
-      const entry = entries.get(request.agent)
-      const next: AgentState = request.agent !== run.ref ? (entry ? stateOf(entry) : "working") : run.busy ? "working" : "idle"
-      emit([{ type: "agentRequestClosed", agentRef: request.agent, requestId }, ...(openFor(run.stream, request.agent) ? [] : [{ type: "agentStateChanged" as const, agentRef: request.agent, state: next }])])
-      if (quiet(run) && !run.busy) endInput(run)
+      emit([{ type: "agentRequestClosed", agentRef: request.agent, requestId }])
+      settle(run, request.agent)
     },
     interrupt: async (ref) => {
       refuseElsewhere(ref, "interrupts")
@@ -675,7 +703,7 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
       const requests = Object.entries(runs.get(splitRef(ref).session)?.stream.requests ?? {}).filter(([, request]) => request.agent === ref)
       const asked: HarnessMessage[] = requests.map(([id, request]) => ({
         from: "agent",
-        text: request.tool === "AskUserQuestion" ? "pending question" : `waiting for permission: ${request.tool}`,
+        text: request.text,
         request: { id, kind: request.tool === "AskUserQuestion" ? "question" : "permission" },
       }))
       return { messages: [...all.slice(-limit), ...asked], more: all.length > limit }

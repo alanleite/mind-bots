@@ -191,7 +191,7 @@ test("a permission request from a subagent goes to the subagent's ref (its agent
     { type: "agentStateChanged", agentRef: "s1:a9", state: "waiting_user" },
     { type: "agentActivity", agentRef: "s1:a9", activity: "waiting for permission: Bash", kind: "waiting" },
   ])
-  expect(asked.state.requests.p1).toEqual({ tool: "Bash", input: { command: "ls" }, agent: "s1:a9" })
+  expect(asked.state.requests.p1).toEqual({ tool: "Bash", input: { command: "ls" }, agent: "s1:a9", text: "Bash: List" })
   const mine = translateStream(asked.state, "s1", { type: "control_request", request_id: "p2", request: { subtype: "can_use_tool", tool_name: "Write", input: {} } })
   expect(mine.state.requests.p2!.agent).toBe("s1")
   expect(translateStream(mine.state, "s1", { type: "control_cancel_request", request_id: "p1" }).events).toEqual([
