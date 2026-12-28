@@ -189,3 +189,18 @@ test("failure and busy-session messages are recognized in the English the core a
   expect(busyElsewhere("sendMessage: Error: session 0000-1 is open in another Claude Code process (pid 7); the map only sends sessions it runs itself")).toContain("(pid 7).")
   expect(busyElsewhere("sendMessage: Error: session 01a2-1 is open in another Codex process, outside the shared server; the map only writes to sessions on the shared Codex server")).toContain("Codex")
 })
+
+test("a subagent's open request also shows on the owner session, answerable on the subagent's node", () => {
+  const owned: MindMap = {
+    rootId: "root",
+    nodes: {
+      root: { id: "root", parent: null, order: 0, title: "Map" },
+      orq: { id: "orq", parent: "root", order: 0, title: "Orchestrate", side: "right", agent: agent({ state: "working" }) },
+      helper: { id: "helper", parent: "orq", order: 0, title: "Check edge config", agent: agent({ ref: "s1:a1", role: "subagent", owner: "s1", pending: [{ id: "p9", kind: "permission" }] }) },
+      other: { id: "other", parent: "orq", order: 1, title: "Not owned", agent: agent({ ref: "s3", role: "subagent", pending: [{ id: "p8", kind: "permission" }] }) },
+    },
+  }
+  const said = { helper: [{ from: "agent" as const, text: "Bash: python3 -c 1", request: { id: "p9", kind: "permission" as const } }] }
+  expect(sessionOf(owned, said, "orq")!.pending).toEqual([{ id: "p9", kind: "permission", text: "Bash: python3 -c 1", node: "helper", from: "Check edge config" }])
+  expect(sessionOf(owned, said, "helper")!.pending).toEqual([{ id: "p9", kind: "permission", text: "Bash: python3 -c 1" }])
+})

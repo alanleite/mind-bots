@@ -4,7 +4,7 @@ import { creatorRef } from "./filters"
 import { viaLabel } from "./catalog"
 import { t } from "./i18n"
 
-export type Pending = { id: string; kind: RequestKind; text: string }
+export type Pending = { id: string; kind: RequestKind; text: string; node?: string; from?: string }
 
 export type Subagent = { id: string; title: string; state: AgentState; mood: Mood; activity?: string }
 
@@ -47,8 +47,9 @@ export const sessionOf = (map: MindMap, conversations: Conversations, id: string
   const messages = (conversations[id] ?? []).filter((message) => message.from !== "system" || !loadFailure.test(message.text))
   const agent = node.agent
   const parentNode = node.parent === null ? undefined : map.nodes[node.parent]
-  const asked = (requestId: string): string =>
-    [...messages].reverse().find((message) => message.request?.id === requestId)?.text ?? ""
+  const askedIn = (list: Message[], requestId: string): string => [...list].reverse().find((message) => message.request?.id === requestId)?.text ?? ""
+  const asked = (requestId: string): string => askedIn(messages, requestId)
+  const owned = agent ? Object.values(map.nodes).filter((other) => other.id !== id && other.agent?.owner === agent.ref && (other.agent.pending?.length ?? 0) > 0) : []
   const startProblem = agent ? undefined : node.title.trim() === "" ? t("session.startProblem") : undefined
   return {
     id,
@@ -57,7 +58,10 @@ export const sessionOf = (map: MindMap, conversations: Conversations, id: string
     ...(agent ? { agent } : {}),
     ...(agent && node.schedule ? { schedule: node.schedule } : {}),
     parent: parentNode?.agent ? { id: parentNode.id, title: parentNode.title } : null,
-    pending: (agent?.pending ?? []).map((request) => ({ id: request.id, kind: request.kind, text: asked(request.id) })),
+    pending: [
+      ...(agent?.pending ?? []).map((request) => ({ id: request.id, kind: request.kind, text: asked(request.id) })),
+      ...owned.flatMap((other) => (other.agent!.pending ?? []).map((request) => ({ id: request.id, kind: request.kind, text: askedIn(conversations[other.id] ?? [], request.id), node: other.id, from: other.title }))),
+    ],
     messages,
     tasks: agent?.tasks ?? [],
     subagents: [

@@ -988,14 +988,14 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     const sent = sentAnswers.has(request.id)
     const unknown = request.text.trim() === ""
     card.append(
-      el("div", "s-ask-kind", request.kind === "permission" ? t("modal.askPermission") : t("modal.askQuestion")),
+      el("div", "s-ask-kind", request.from !== undefined ? t(request.kind === "permission" ? "modal.askPermissionFrom" : "modal.askQuestionFrom", { name: request.from }) : request.kind === "permission" ? t("modal.askPermission") : t("modal.askQuestion")),
       el("div", `s-ask-text${unknown ? " missing" : ""}`, unknown ? t("modal.requestMissing") : request.text),
     )
     const answer = (value: string) => {
       if (!current || value.trim() === "" || (lastSession?.agent !== undefined && !can(lastSession.agent.provider, "answerRequest"))) return
       sentAnswers.add(request.id)
       signatures.needs = ""
-      if (!dispatch({ type: "answerRequest", id: current, requestId: request.id, answer: value })) sentAnswers.delete(request.id)
+      if (!dispatch({ type: "answerRequest", id: request.node ?? current, requestId: request.id, answer: value })) sentAnswers.delete(request.id)
       refresh()
     }
     if (request.kind === "permission") {
@@ -2276,6 +2276,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
       refresh()
       return true
     }
+    if (action.type === "answerRequest" && sentAnswers.delete(action.requestId)) signatures.needs = ""
     if (!current || action.id !== current) return false
     if (action.type === "untrack" && /follows its folder|acompanhad[ao] pelo grupo/.test(error)) {
       notice = { text: t("modal.untrackGroup", { error }), tone: "error" }

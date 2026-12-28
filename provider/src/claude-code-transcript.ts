@@ -30,12 +30,16 @@ export type TailState = {
   reasoning?: string
 }
 
+export type StreamRequest = { tool: string; input: Record<string, any>; agent: string }
+
+export const openFor = (state: StreamState, agent: string): boolean => Object.values(state.requests).some((request) => request.agent === agent)
+
 export type StreamState = {
   message?: string
   blocks: Record<number, string>
   ordinals: Record<string, number>
   texts: Record<string, string>
-  requests: Record<string, { tool: string; input: Record<string, any> }>
+  requests: Record<string, StreamRequest>
   background: number
 }
 
@@ -405,20 +409,22 @@ export const translateStream = (state: StreamState, ref: string, message: Line):
   if (message.type === "control_request" && message.request?.subtype === "can_use_tool" && typeof message.request_id === "string") {
     const request = message.request
     const tool = String(request.tool_name ?? "")
+    const agent = typeof request.agent_id === "string" && request.agent_id !== "" ? subagentRef(ref, request.agent_id) : ref
     return {
-      state: { ...state, requests: { ...state.requests, [message.request_id]: { tool, input: request.input ?? {} } } },
+      state: { ...state, requests: { ...state.requests, [message.request_id]: { tool, input: request.input ?? {}, agent } } },
       events: [
-        { type: "agentAsked", agentRef: ref, requestId: message.request_id, kind: requestKind(tool), text: requestText(request) },
-        { type: "agentStateChanged", agentRef: ref, state: "waiting_user" },
-        { type: "agentActivity", agentRef: ref, activity: tool === "AskUserQuestion" ? "waiting for an answer" : `waiting for permission: ${String(request.display_name ?? tool)}`, kind: "waiting" },
+        { type: "agentAsked", agentRef: agent, requestId: message.request_id, kind: requestKind(tool), text: requestText(request) },
+        { type: "agentStateChanged", agentRef: agent, state: "waiting_user" },
+        { type: "agentActivity", agentRef: agent, activity: tool === "AskUserQuestion" ? "waiting for an answer" : `waiting for permission: ${String(request.display_name ?? tool)}`, kind: "waiting" },
       ],
     }
   }
   if (message.type === "control_cancel_request" && typeof message.request_id === "string" && message.request_id in state.requests) {
-    const { [message.request_id]: _, ...requests } = state.requests
+    const { [message.request_id]: closed, ...requests } = state.requests
+    const next = { ...state, requests }
     return {
-      state: { ...state, requests },
-      events: [{ type: "agentRequestClosed", agentRef: ref, requestId: message.request_id }, ...(Object.keys(requests).length === 0 ? [{ type: "agentStateChanged" as const, agentRef: ref, state: "working" as const }] : [])],
+      state: next,
+      events: [{ type: "agentRequestClosed", agentRef: closed!.agent, requestId: message.request_id }, ...(openFor(next, closed!.agent) ? [] : [{ type: "agentStateChanged" as const, agentRef: closed!.agent, state: "working" as const }])],
     }
   }
   if (message.type === "system" && message.subtype === "background_tasks_changed" && Array.isArray(message.tasks)) return { state: { ...state, background: message.tasks.length }, events: [] }

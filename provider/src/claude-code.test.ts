@@ -132,7 +132,7 @@ test("importing a session brings the folder group only as a place and the subage
   expect(nodes()[`project:${work}`]).toMatchObject({ title: "project", folder: work })
   expect(nodes()[`project:${work}`]!.followed).toBeUndefined()
   expect(nodes()[`agent:${A}`]).toMatchObject({ parent: `project:${work}`, agent: { provider: claudeCodeName, model: "example-small-1", state: "idle", harness: { interaction: { human: true } } } })
-  expect(nodes()[`agent:${A}:${SUB}`]).toMatchObject({ parent: `agent:${A}`, title: "Name the largest planet", agent: { owner: A, role: "subagent", state: "idle" } })
+  expect(nodes()[`agent:${A}:${SUB}`]).toMatchObject({ parent: `agent:${A}`, title: "Name the largest planet", agent: { owner: A, role: "subagent", state: "done" } })
 
   appendFileSync(join(project, `${A}.jsonl`), [
     JSON.stringify({ type: "user", uuid: "u-1", promptSource: "sdk", message: { role: "user", content: "sent from the terminal" } }),
@@ -155,7 +155,7 @@ test("importing a session brings the folder group only as a place and the subage
   await until(() => nodes()[`agent:${A}:fresh`]?.agent?.state === "working")
   expect(nodes()[`agent:${A}:fresh`]).toMatchObject({ parent: `agent:${A}`, title: "New helper", agent: { owner: A } })
   writeFileSync(join(project, A, "subagents", "agent-fresh.meta.json"), JSON.stringify({ description: "New helper", finished: true }))
-  await until(() => nodes()[`agent:${A}:fresh`]!.agent!.state === "idle")
+  await until(() => nodes()[`agent:${A}:fresh`]!.agent!.state === "done")
   writeFileSync(join(root, "sessions", "77.json"), JSON.stringify({ pid: 77, sessionId: A, status: "idle", entrypoint: "cli" }))
   await until(() => nodes()[`agent:${A}`]!.agent!.state === "idle")
   await until(() => (nodes()[`agent:${A}`]!.references ?? []).length > 0)
@@ -388,4 +388,66 @@ test("the provider reads the transcripts where the CLI it runs writes them: MV_C
   expect(claudeRoot({ CLAUDE_CONFIG_DIR: "/config/work" }, "/home/someone")).toBe("/config/work")
   expect(claudeRoot({ CLAUDE_CONFIG_DIR: "" }, "/home/someone")).toBe("/home/someone/.claude")
   expect(claudeRoot({ MV_CLAUDE_DIR: "/chosen", CLAUDE_CONFIG_DIR: "/config/work" }, "/home/someone")).toBe("/chosen")
+})
+
+test("a subagent's permission request lands on the subagent node, survives the end of the owner's turn, is answered through the owner's process, and is closed with a note when the process ends", async () => {
+  const { provider, work, project, fakes } = await setup()
+  const border = createBorder(empty(), { [claudeCodeName]: provider })
+  await provider.observe!(border.host, { control: true })
+  await border.act({ type: "createNode", id: "n1", parent: "root", title: "delegate" })
+  await border.act({ type: "startAgent", id: "n1", role: "orchestrator", provider: claudeCodeName, model: "example-small-1", group: work })
+  const nodes = () => border.state().map.nodes
+  const ref = nodes().n1!.agent!.ref
+  const sub = `${ref}:x1`
+  const run = fakes.find((fake) => fake.args.includes("--session-id"))!
+  appendFileSync(join(project, `${ref}.jsonl`), `${JSON.stringify({ type: "user", uuid: "u-1", cwd: work, promptSource: "sdk", message: { role: "user", content: "delegate" } })}\n`)
+  mkdirSync(join(project, ref, "subagents"), { recursive: true })
+  writeFileSync(join(project, ref, "subagents", "agent-x1.meta.json"), JSON.stringify({ description: "Run the check", requestShape: "background" }))
+  writeFileSync(join(project, ref, "subagents", "agent-x1.jsonl"), `${JSON.stringify({ type: "user", isSidechain: true, agentId: "x1", cwd: work, message: { role: "user", content: "run the check" } })}\n`)
+  run.push({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: "x1" }] })
+  run.push({ type: "control_request", request_id: "p1", request: { subtype: "can_use_tool", tool_name: "Bash", display_name: "Bash", input: { command: "python3 -c 1" }, description: "Run the check", agent_id: "x1" } })
+  await until(() => (nodes()[`agent:${sub}`]?.agent?.pending?.length ?? 0) > 0)
+  expect(nodes()[`agent:${sub}`]).toMatchObject({ parent: "n1", title: "Run the check", agent: { owner: ref, state: "waiting_user", pending: [{ id: "p1", kind: "permission" }] } })
+  expect(nodes().n1!.agent!.pending).toBeUndefined()
+  expect(border.conversation(`agent:${sub}`).at(-1)).toEqual({ from: "agent", text: "Bash: Run the check", request: { id: "p1", kind: "permission" } })
+
+  run.push({ type: "result", subtype: "success", is_error: false })
+  await until(() => nodes().n1!.agent!.state === "idle")
+  expect(nodes()[`agent:${sub}`]!.agent).toMatchObject({ state: "waiting_user", pending: [{ id: "p1" }] })
+  expect(run.ended).toBe(false)
+  const loaded = await provider.load!(sub, 50)
+  expect(loaded!.messages.at(-1)).toEqual({ from: "agent", text: "waiting for permission: Bash", request: { id: "p1", kind: "permission" } })
+
+  expect(await border.act({ type: "answerRequest", id: `agent:${sub}`, requestId: "p1", answer: "allow" })).toMatchObject({ ok: true, errors: [] })
+  expect(run.written.at(-1)).toEqual({ type: "control_response", response: { subtype: "success", request_id: "p1", response: { behavior: "allow", updatedInput: { command: "python3 -c 1" } } } })
+  expect(nodes()[`agent:${sub}`]!.agent).toMatchObject({ state: "working" })
+  expect(nodes()[`agent:${sub}`]!.agent!.pending).toBeUndefined()
+
+  run.push({ type: "control_request", request_id: "p2", request: { subtype: "can_use_tool", tool_name: "mcp__jira__ListJiraIssues", display_name: "ListJiraIssues", input: {}, agent_id: "x1" } })
+  await until(() => (nodes()[`agent:${sub}`]!.agent!.pending?.length ?? 0) > 0)
+  run.finish()
+  await until(() => nodes()[`agent:${sub}`]!.agent!.pending === undefined)
+  expect(nodes()[`agent:${sub}`]!.agent!.activity).toBe("the Claude Code process ended before the answer; the request was closed")
+
+  await provider.reply!(sub, "gone", "permission", "allow")
+  expect(nodes()[`agent:${sub}`]!.agent!.activity).toBe("this request is no longer open in Claude Code (the process that asked has ended); nothing was sent")
+})
+
+test("subagent state follows the CLI's meta file: working while it has not finished and the owner runs, done once it says finished", async () => {
+  const { provider, work, project, fakes } = await setup()
+  const border = createBorder(empty(), { [claudeCodeName]: provider })
+  await provider.observe!(border.host, { control: true })
+  await border.act({ type: "createNode", id: "n1", parent: "root", title: "delegate" })
+  await border.act({ type: "startAgent", id: "n1", role: "orchestrator", provider: claudeCodeName, model: "example-small-1", group: work })
+  const nodes = () => border.state().map.nodes
+  const ref = nodes().n1!.agent!.ref
+  const run = fakes.find((fake) => fake.args.includes("--session-id"))!
+  run.push({ type: "assistant", message: { id: "m-1", model: "example-small-1", content: [] } })
+  appendFileSync(join(project, `${ref}.jsonl`), `${JSON.stringify({ type: "user", uuid: "u-1", cwd: work, promptSource: "sdk", message: { role: "user", content: "delegate" } })}\n`)
+  mkdirSync(join(project, ref, "subagents"), { recursive: true })
+  writeFileSync(join(project, ref, "subagents", "agent-y1.meta.json"), JSON.stringify({ description: "Look around", requestShape: "foreground" }))
+  writeFileSync(join(project, ref, "subagents", "agent-y1.jsonl"), `${JSON.stringify({ type: "user", isSidechain: true, agentId: "y1", cwd: work, message: { role: "user", content: "look" } })}\n`)
+  await until(() => nodes()[`agent:${ref}:y1`]?.agent?.state === "working")
+  writeFileSync(join(project, ref, "subagents", "agent-y1.meta.json"), JSON.stringify({ description: "Look around", requestShape: "foreground", finished: true }))
+  await until(() => nodes()[`agent:${ref}:y1`]?.agent?.state === "done")
 })
