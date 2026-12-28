@@ -191,7 +191,7 @@ export type Provider = {
   close?: () => void
 }
 
-const hidden = new Set<ProviderEvent["type"]>(["agentSaid", "userSaid", "agentTextPartial", "agentAsked", "agentHistory"])
+const hidden = new Set<ProviderEvent["type"]>(["agentSaid", "agentNote", "userSaid", "agentTextPartial", "agentAsked", "agentHistory"])
 
 export const readOnly = (provider: Provider): Provider => ({
   subscribe: (listener) => provider.subscribe((event) => (hidden.has(event.type) ? undefined : listener(event))),

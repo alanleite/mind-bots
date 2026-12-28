@@ -309,6 +309,7 @@ const validateMessage = (where: string, message: unknown): string[] => {
   if (!MESSAGE_SOURCES.includes(message.from as string)) errors.push(`${where}: from invalid`)
   if (!isString(message.text)) errors.push(`${where}: text must be text`)
   if (message.answerTo !== undefined && !isString(message.answerTo)) errors.push(`${where}: answerTo must be text`)
+  if (message.note !== undefined && (!isString(message.note) || message.note === "")) errors.push(`${where}: note must be non-empty text`)
   if (message.harnessId !== undefined && (!isString(message.harnessId) || message.harnessId === "")) errors.push(`${where}: harnessId must be non-empty text`)
   errors.push(...validateAttachments(where, message.attachments))
   if (message.tool !== undefined) errors.push(...validateTool(where, message.tool))

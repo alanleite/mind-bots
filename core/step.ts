@@ -72,7 +72,7 @@ const actionConversation = (state: CoreState, action: Action): ConversationEvent
 }
 
 const eventConversation = (map: MindMap, event: AgentEvent): ConversationEvent[] => {
-  if (event.type !== "agentStarted" && event.type !== "agentSaid" && event.type !== "userSaid" && event.type !== "agentAsked" && event.type !== "agentHistory" && event.type !== "agentTool") return []
+  if (event.type !== "agentStarted" && event.type !== "agentSaid" && event.type !== "agentNote" && event.type !== "userSaid" && event.type !== "agentAsked" && event.type !== "agentHistory" && event.type !== "agentTool") return []
   const node = findByAgentRef(map, event.agentRef)
   if (!node) return []
   switch (event.type) {
@@ -80,6 +80,8 @@ const eventConversation = (map: MindMap, event: AgentEvent): ConversationEvent[]
       return [added(node.id, { from: "user", text: node.title })]
     case "agentSaid":
       return [added(node.id, { from: "agent", text: event.text, ...(event.attachments?.length ? { attachments: onlyAttachments(event.attachments) } : {}) })]
+    case "agentNote":
+      return [added(node.id, { from: "system", text: event.text, ...(event.harnessId ? { harnessId: event.harnessId } : {}) })]
     case "userSaid":
       return [
         added(node.id, {
@@ -90,7 +92,7 @@ const eventConversation = (map: MindMap, event: AgentEvent): ConversationEvent[]
         }),
       ]
     case "agentAsked":
-      return [added(node.id, { from: "agent", text: event.text, request: { id: event.requestId, kind: event.kind, ...(event.always ? { always: true as const } : {}) } })]
+      return [added(node.id, { from: "agent", text: event.text, request: { id: event.requestId, kind: event.kind, ...(event.always ? { always: true as const } : {}) }, ...(event.note ? { note: event.note } : {}) })]
     case "agentHistory":
       return [
         {
@@ -121,7 +123,7 @@ export const stepAction = (state: CoreState, action: Action, now?: number): Step
 export const stepAgentEvent = (state: CoreState, event: AgentEvent): Stepped => {
   const result = applyAgentEvent(state.map, event)
   if (!result.ok) return result
-  const node = event.type === "userSaid" && event.harnessId ? findByAgentRef(result.map, event.agentRef) : undefined
+  const node = (event.type === "userSaid" || event.type === "agentNote") && event.harnessId ? findByAgentRef(result.map, event.agentRef) : undefined
   const repeated = node !== undefined && (state.conversations[node.id] ?? []).some((message) => message.harnessId === (event as { harnessId?: string }).harnessId)
   const conversationEvents = repeated ? [] : eventConversation(result.map, event)
   return {

@@ -3,6 +3,7 @@ import { applyConversationEvents } from "../../core/index"
 import type { AgentEvent, ConversationEvent, MindMap, ModelSelection } from "../../core/index"
 import { createBorder } from "./border"
 import type { Provider } from "./provider"
+import type { HarnessMessage } from "./contract"
 import { createSimulatedProvider } from "./simulated"
 
 const instant = () => Promise.resolve()
@@ -92,6 +93,8 @@ test("a provider failure when running a command comes back in errors and the que
   const next = await border.act({ type: "answerRequest", id: "n1", requestId: "p1", answer: "allow" })
   expect(next).toMatchObject({ ok: true, errors: [] })
 })
+
+const startRequest = { from: "agent" as const, text: "shell ls docs", request: { id: "p1", kind: "permission" as const } }
 
 const emittingInStart = (): { provider: Provider; stopped: string[]; emit: (event: AgentEvent) => void } => {
   const listeners = new Set<(event: AgentEvent) => void>()
@@ -267,6 +270,7 @@ test("reading the conversation does not erase a message sent while the read was 
   expect(border.conversation("n1")).toEqual([
     { from: "user", text: "old" },
     { from: "agent", text: "answer old" },
+    startRequest,
     { from: "user", text: "new" },
   ])
 })
@@ -289,7 +293,7 @@ test("two queued reads do not duplicate messages", async () => {
   const border = createBorder(map(), { fake: loading })
   await border.act({ ...startAction, provider: "fake", model: "fake/m" })
   await Promise.all([border.act({ type: "loadConversation", id: "n1" }), border.act({ type: "loadConversation", id: "n1" })])
-  expect(border.conversation("n1")).toEqual(history)
+  expect(border.conversation("n1")).toEqual([...history, startRequest])
 })
 
 test("a request that arrives live during a read and also comes in the history enters only once", async () => {
@@ -304,7 +308,27 @@ test("a request that arrives live during a read and also comes in the history en
   emit({ type: "agentAsked", agentRef: "x1", requestId: "p9", kind: "permission", text: "shell ls" })
   release()
   await load
-  expect(border.conversation("n1")).toEqual([{ from: "user", text: "A" }, request])
+  expect(border.conversation("n1")).toEqual([{ from: "user", text: "A" }, request, startRequest])
+})
+
+test("reloading the conversation keeps the answered request, the answer and a note in their places", async () => {
+  const { provider, emit } = emittingInStart()
+  const history: { messages: HarnessMessage[]; more: boolean } = { messages: [], more: false }
+  const loading: Provider = { ...provider, reply: async () => undefined, load: async () => history }
+  const border = createBorder(map(), { fake: loading })
+  await border.act({ ...startAction, provider: "fake", model: "fake/m" })
+  await border.act({ type: "answerRequest", id: "n1", requestId: "p1", answer: "allow" })
+  emit({ type: "agentSaid", agentRef: "x1", text: "done" })
+  emit({ type: "agentNote", agentRef: "x1", text: "The turn was interrupted." })
+  history.messages = [{ from: "user", text: border.conversation("n1")[0]!.text, harnessId: "u1" }, { from: "agent", text: "done" }]
+  await border.act({ type: "loadConversation", id: "n1" })
+  expect(border.conversation("n1").map((message) => [message.from, message.text])).toEqual([
+    ["user", border.conversation("n1")[0]!.text],
+    ["agent", "shell ls docs"],
+    ["user", "allow"],
+    ["agent", "done"],
+    ["system", "The turn was interrupted."],
+  ])
 })
 
 test("a node deleted during startAgent: the new session is not stopped (deleting never commands the harness)", async () => {

@@ -1,4 +1,4 @@
-import { mergeTools } from "./tools"
+import { keepMapMessages, mergeTools } from "./tools"
 import { agentNodeId, chosenAgent, conversationOf, findByAgentRef, folderHome, initialState, mapIssues, sessionFollower, stepAction, stepAgentEvent, stepCommandFailure, stepSchedules } from "../../core/index"
 import type { Action, AgentEvent, AgentRole, Attachment, Command, ConversationEvent, Conversations, CoreState, MapEvent, MindMap, Message, ModelSelection } from "../../core/index"
 import type { FileData, HarnessMessage, ProviderEvent } from "./contract"
@@ -259,7 +259,9 @@ export const createBorder = (map: MindMap, providers: Record<string, Provider>, 
           const node = findByAgentRef(state.map, command.agentRef)
           return deliver({ type: "agentHistory", agentRef: command.agentRef, messages: node ? conversationOf(state, node.id) : newer, more: false })
         }
-        const loaded: Message[] = history.messages.map((message: HarnessMessage) => withAttachments(message))
+        const node = findByAgentRef(state.map, command.agentRef)
+        const stored = node ? conversationOf(state, node.id).filter((message) => !newer.includes(message)) : []
+        const loaded: Message[] = keepMapMessages(stored, history.messages.map((message: HarnessMessage) => withAttachments(message)))
         const asked = new Set(loaded.flatMap((message) => (message.request ? [message.request.id] : [])))
         const known = new Set(loaded.flatMap((message) => (message.harnessId ? [message.harnessId] : [])))
         const fresh = newer.filter((message) => message.tool !== undefined || ((!message.request || !asked.has(message.request.id)) && (!message.harnessId || !known.has(message.harnessId))))

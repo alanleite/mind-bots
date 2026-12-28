@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { maskInput, mcpName, mergeTools, redact, toolCall, toolSummary } from "./tools"
+import { keepMapMessages, maskInput, mcpName, mergeTools, redact, toolCall, toolSummary } from "./tools"
 import { toolLimits, type Message, type ToolCall } from "../../core"
 
 test("secrets in commands and output are masked, the rest stays readable", () => {
@@ -51,4 +51,40 @@ test("tool changes seen while a history loads are merged into it by call id, nev
   const loaded: Message[] = [{ from: "user", text: "go" }, msg("a", "running"), msg("b", "done", "ok")]
   const fresh: Message[] = [msg("a", "running"), msg("a", "done", "fine"), msg("b", "running"), msg("c", "running"), { from: "agent", text: "next" }]
   expect(mergeTools(loaded, fresh)).toEqual([{ from: "user", text: "go" }, msg("a", "done", "fine"), msg("b", "done", "ok"), msg("c", "running"), { from: "agent", text: "next" }])
+})
+
+test("a reloaded history keeps the requests, answers and notes only the map knows, each before the message that followed it", () => {
+  const bash = toolCall({ id: "t1", kind: "command", name: "Bash", input: { command: "touch a" }, state: "done", exit: 0, output: "" })
+  const asked: Message = { from: "agent", text: "Bash: touch a", request: { id: "r1", kind: "permission" } }
+  const answer: Message = { from: "user", text: "allow", answerTo: "r1" }
+  const note: Message = { from: "system", text: "The turn was interrupted." }
+  const pending: Message = { from: "agent", text: "Bash: rm b", request: { id: "r2", kind: "permission" } }
+  const stored: Message[] = [{ from: "user", text: "go" }, asked, answer, { from: "tool", text: bash.summary, tool: bash }, { from: "agent", text: "OK" }, note, { from: "user", text: "again" }, pending]
+  const loaded: Message[] = [{ from: "user", text: "go", harnessId: "u1" }, { from: "tool", text: bash.summary, tool: bash }, { from: "agent", text: "OK" }, { from: "user", text: "again", harnessId: "u2" }, pending]
+  expect(keepMapMessages(stored, loaded)).toEqual([loaded[0]!, asked, answer, loaded[1]!, loaded[2]!, note, loaded[3]!, pending])
+})
+
+test("a note the history already has is not repeated, and a note with nothing after it goes to the end", () => {
+  const note: Message = { from: "system", text: "The turn was interrupted." }
+  const stored: Message[] = [{ from: "agent", text: "A" }, note, { from: "agent", text: "B" }, note]
+  const loaded: Message[] = [{ from: "agent", text: "A" }, note, { from: "agent", text: "B" }]
+  expect(keepMapMessages(stored, loaded)).toEqual([...loaded, note])
+  expect(keepMapMessages([], loaded)).toEqual(loaded)
+})
+
+test("a completed approval stays before the open request that followed it, and a note the history has by id is neither repeated nor misplaced", () => {
+  const done: Message = { from: "agent", text: "Bash: touch a", request: { id: "r1", kind: "permission" } }
+  const answer: Message = { from: "user", text: "allow", answerTo: "r1" }
+  const open: Message = { from: "agent", text: "Bash: touch b", request: { id: "r2", kind: "permission" } }
+  const note: Message = { from: "system", text: "The turn was interrupted.", harnessId: "u9" }
+  const stored: Message[] = [{ from: "user", text: "go" }, done, answer, open, note, { from: "agent", text: "after" }]
+  const loaded: Message[] = [{ from: "user", text: "go", harnessId: "u1" }, note, { from: "agent", text: "after" }, open]
+  expect(keepMapMessages(stored, loaded)).toEqual([loaded[0]!, done, answer, note, loaded[2]!, open])
+})
+
+test("a note the history has by id is recognized wherever the history puts it", () => {
+  const note: Message = { from: "system", text: "The turn was interrupted.", harnessId: "u9" }
+  const stored: Message[] = [{ from: "agent", text: "partial" }, { from: "agent", text: "reply" }, note]
+  const loaded: Message[] = [{ from: "agent", text: "partial" }, note, { from: "agent", text: "reply" }]
+  expect(keepMapMessages(stored, loaded)).toEqual(loaded)
 })

@@ -90,6 +90,42 @@ export const toolCall = (fields: {
   }
 }
 
+const mapOnly = (message: Message) => message.request !== undefined || message.answerTo !== undefined || message.from === "system"
+
+const sameMessage = (a: Message, b: Message) =>
+  a.request || b.request
+    ? a.request?.id !== undefined && a.request.id === b.request?.id
+    : a.tool || b.tool
+      ? a.tool?.id !== undefined && a.tool.id === b.tool?.id
+      : a.harnessId !== undefined && b.harnessId !== undefined
+        ? a.harnessId === b.harnessId
+        : a.from === b.from && a.text === b.text
+
+const findable = (message: Message) => !mapOnly(message) || message.request !== undefined || message.harnessId !== undefined
+
+export const keepMapMessages = (stored: Message[], loaded: Message[]): Message[] => {
+  const notes = loaded.filter((message) => message.from === "system" && message.harnessId === undefined).map((message) => message.text)
+  const places: (number | undefined)[] = []
+  let cursor = 0
+  for (const message of stored) {
+    const anywhere = mapOnly(message)
+    const at = findable(message) ? loaded.findIndex((candidate, index) => index >= (anywhere ? 0 : cursor) && sameMessage(message, candidate)) : -1
+    places.push(at < 0 ? undefined : at)
+    if (at >= 0 && !anywhere) cursor = at + 1
+  }
+  const before = new Map<number, Message[]>()
+  stored.forEach((message, index) => {
+    if (!mapOnly(message) || places[index] !== undefined) return
+    if (message.from === "system" && message.harnessId === undefined) {
+      const seen = notes.indexOf(message.text)
+      if (seen >= 0) return void notes.splice(seen, 1)
+    }
+    const anchor = Math.min(loaded.length, ...places.slice(index + 1).filter((place): place is number => place !== undefined))
+    before.set(anchor, [...(before.get(anchor) ?? []), message])
+  })
+  return [...loaded.flatMap((message, index) => [...(before.get(index) ?? []), message]), ...(before.get(loaded.length) ?? [])]
+}
+
 export const mergeTools = (loaded: Message[], fresh: Message[]): Message[] => {
   const latest = new Map<string, Message>()
   for (const message of fresh) if (message.tool) latest.set(message.tool.id, message)

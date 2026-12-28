@@ -463,3 +463,29 @@ test("answering the last request through the map removes the waiting activity; i
   const busy = feed(feed(running(), asked("r1", "permission")), { type: "agentActivity", agentRef: "a1", activity: "ls", kind: "command" })
   expect(act(busy, { type: "answerRequest", id: "n1", requestId: "r1", answer: "allow" }).state.map.nodes.n1!.agent).toMatchObject({ activity: "ls", activityKind: "command" })
 })
+
+test("a provider note enters the conversation as a system message and changes nothing on the map", () => {
+  const state = feed(act(start(), startAction).state, started)
+  const result = ok(stepAgentEvent(state, { type: "agentNote", agentRef: "a1", text: "The turn was interrupted." }))
+  expect(result.events).toEqual([])
+  expect(result.conversationEvents).toEqual([{ type: "messageAdded", id: "n1", message: { from: "system", text: "The turn was interrupted." } }])
+  expect(conversationOf(result.state, "n1").at(-1)).toEqual({ from: "system", text: "The turn was interrupted." })
+  expect(error(stepAgentEvent(state, { type: "agentNote", agentRef: "a1", text: " " }))).toBe("the text cannot be empty")
+  expect(error(stepAgentEvent(state, { type: "agentNote", agentRef: "nobody", text: "x" }))).toBe('agent "nobody" does not exist')
+  const once = feed(state, { type: "agentNote", agentRef: "a1", text: "The turn was interrupted.", harnessId: "u7" })
+  const twice = feed(once, { type: "agentNote", agentRef: "a1", text: "The turn was interrupted.", harnessId: "u7" })
+  expect(conversationOf(twice, "n1").filter((message) => message.harnessId === "u7")).toEqual([{ from: "system", text: "The turn was interrupted.", harnessId: "u7" }])
+})
+
+test("a request's note goes on its message apart from the text; an empty note is refused", () => {
+  const state = feed(act(start(), startAction).state, started)
+  const asked = ok(stepAgentEvent(state, { type: "agentAsked", agentRef: "a1", requestId: "r1", kind: "permission", text: "Bash: touch a", note: "Create a" }))
+  expect(conversationOf(asked.state, "n1").at(-1)).toEqual({ from: "agent", text: "Bash: touch a", request: { id: "r1", kind: "permission" }, note: "Create a" })
+  expect(validateState(asked.state).ok).toBe(true)
+  expect(error(stepAgentEvent(state, { type: "agentAsked", agentRef: "a1", requestId: "r2", kind: "permission", text: "Bash: ls", note: " " }))).toBe("the note cannot be empty")
+})
+
+test("a history message with an empty note is refused, like a stored one", () => {
+  const state = feed(act(start(), startAction).state, started)
+  expect(error(stepAgentEvent(state, { type: "agentHistory", agentRef: "a1", messages: [{ from: "agent", text: "Bash: ls", request: { id: "r1", kind: "permission" }, note: "" }], more: false }))).toBe("history[0]: note must be non-empty text")
+})

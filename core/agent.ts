@@ -166,6 +166,11 @@ export const applyAgentEvent = (map: MindMap, event: AgentEvent): Applied => {
       if (event.text.trim() === "" && (event.attachments ?? []).length === 0) return fail("the text cannot be empty")
       return done(map, [])
     }
+    case "agentNote":
+      if (!findByAgentRef(map, event.agentRef)) return fail(`agent "${event.agentRef}" does not exist`)
+      if (typeof event.text !== "string" || event.text.trim() === "") return fail("the text cannot be empty")
+      if (event.harnessId !== undefined && (typeof event.harnessId !== "string" || event.harnessId === "")) return fail("harnessId cannot be empty")
+      return done(map, [])
     case "agentAsked": {
       const node = findByAgentRef(map, event.agentRef)
       if (!node || !node.agent) return fail(`agent "${event.agentRef}" does not exist`)
@@ -174,13 +179,17 @@ export const applyAgentEvent = (map: MindMap, event: AgentEvent): Applied => {
       if (!isRequestKind(event.kind)) return fail("invalid request kind")
       if (event.text.trim() === "") return fail("the text cannot be empty")
       if (event.always !== undefined && (event.always !== true || event.kind !== "permission")) return fail("always only applies to a permission, as true")
+      if (event.note !== undefined && (typeof event.note !== "string" || event.note.trim() === "")) return fail("the note cannot be empty")
       const pending = node.agent.pending ?? []
       if (pending.some((r) => r.id === event.requestId)) return fail(`request "${event.requestId}" already exists`)
       return change(map, event.agentRef, { pending: [...pending, { id: event.requestId, kind: event.kind, ...(event.always ? { always: true as const } : {}) }] })
     }
     case "agentHistory": {
       if (!findByAgentRef(map, event.agentRef)) return fail(`agent "${event.agentRef}" does not exist`)
-      const invalid = event.messages.flatMap((message, index) => validateAttachments(`history[${index}]`, message.attachments))
+      const invalid = event.messages.flatMap((message, index) => [
+        ...validateAttachments(`history[${index}]`, message.attachments),
+        ...(message.note !== undefined && (typeof message.note !== "string" || message.note === "") ? [`history[${index}]: note must be non-empty text`] : []),
+      ])
       if (invalid.length > 0) return fail(invalid.join("; "))
       return done(map, [])
     }

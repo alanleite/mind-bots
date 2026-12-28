@@ -168,8 +168,9 @@ export type AgentEvent =
   | { type: "agentContextChanged"; agentRef: string; contextUsed: number }
   | { type: "agentTasksChanged"; agentRef: string; tasks: AgentTask[] }
   | { type: "agentSaid"; agentRef: string; text: string; attachments?: Attachment[] }
+  | { type: "agentNote"; agentRef: string; text: string; harnessId?: string }
   | { type: "userSaid"; agentRef: string; text: string; attachments?: Attachment[]; harnessId?: string }
-  | { type: "agentAsked"; agentRef: string; requestId: string; kind: RequestKind; text: string; always?: true }
+  | { type: "agentAsked"; agentRef: string; requestId: string; kind: RequestKind; text: string; always?: true; note?: string }
   | { type: "agentHistory"; agentRef: string; messages: Message[]; more: boolean }
   | { type: "agentRequestClosed"; agentRef: string; requestId: string }
   | { type: "agentHarnessChanged"; agentRef: string; harness: HarnessFacts }
@@ -228,6 +229,7 @@ export type Message = {
   text: string
   tool?: ToolCall
   request?: PendingRequest
+  note?: string
   answerTo?: string
   attachments?: Attachment[]
   harnessId?: string

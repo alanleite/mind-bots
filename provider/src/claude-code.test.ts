@@ -250,7 +250,7 @@ test("control through the map's own process: starts with model and level, asks p
   })
   expect(await border.act({ type: "interruptAgent", id: `agent:${B}` })).toMatchObject({ errors: [expect.stringContaining("another Claude Code process")] })
   expect(await border.act({ type: "loadConversation", id: `agent:${B}`, limit: 2 })).toMatchObject({ ok: true, errors: [] })
-  expect(border.conversation(`agent:${B}`).map((message) => message.from)).toEqual(["user", "agent"])
+  expect(border.conversation(`agent:${B}`).map((message) => message.from)).toEqual(["user", "agent", "system", "system"])
   expect(border.conversation(`agent:${B}`)[0]!.text).toBe("Write a short story about a ferry.")
 
   const models = await border.models(claudeCodeName, { search: "small" })
