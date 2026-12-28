@@ -1,0 +1,112 @@
+{
+  "data": [
+    {
+      "id": "acme-large",
+      "model": "acme-large",
+      "upgrade": null,
+      "upgradeInfo": null,
+      "availabilityNux": null,
+      "displayName": "Acme Large",
+      "description": "Example large model.",
+      "modelSpecialty": null,
+      "hidden": false,
+      "supportedReasoningEfforts": [
+        {
+          "reasoningEffort": "low",
+          "description": "low effort"
+        },
+        {
+          "reasoningEffort": "medium",
+          "description": "medium effort"
+        },
+        {
+          "reasoningEffort": "high",
+          "description": "high effort"
+        },
+        {
+          "reasoningEffort": "xhigh",
+          "description": "xhigh effort"
+        }
+      ],
+      "defaultReasoningEffort": "low",
+      "inputModalities": [
+        "text"
+      ],
+      "supportsPersonality": false,
+      "multiAgentVersion": null,
+      "additionalSpeedTiers": [],
+      "serviceTiers": [],
+      "defaultServiceTier": null,
+      "availableAccessPrograms": null,
+      "isDefault": true
+    },
+    {
+      "id": "acme-small",
+      "model": "acme-small",
+      "upgrade": null,
+      "upgradeInfo": null,
+      "availabilityNux": null,
+      "displayName": "Acme Small",
+      "description": "Example small model.",
+      "modelSpecialty": null,
+      "hidden": false,
+      "supportedReasoningEfforts": [
+        {
+          "reasoningEffort": "low",
+          "description": "low effort"
+        },
+        {
+          "reasoningEffort": "medium",
+          "description": "medium effort"
+        },
+        {
+          "reasoningEffort": "high",
+          "description": "high effort"
+        }
+      ],
+      "defaultReasoningEffort": "medium",
+      "inputModalities": [
+        "text"
+      ],
+      "supportsPersonality": false,
+      "multiAgentVersion": null,
+      "additionalSpeedTiers": [],
+      "serviceTiers": [],
+      "defaultServiceTier": null,
+      "availableAccessPrograms": null,
+      "isDefault": false
+    },
+    {
+      "id": "acme-auto-review",
+      "model": "acme-auto-review",
+      "upgrade": null,
+      "upgradeInfo": null,
+      "availabilityNux": null,
+      "displayName": "acme-auto-review",
+      "description": "Example hidden model.",
+      "modelSpecialty": null,
+      "hidden": true,
+      "supportedReasoningEfforts": [
+        {
+          "reasoningEffort": "low",
+          "description": "low effort"
+        },
+        {
+          "reasoningEffort": "medium",
+          "description": "medium effort"
+        }
+      ],
+      "defaultReasoningEffort": "low",
+      "inputModalities": [
+        "text"
+      ],
+      "supportsPersonality": false,
+      "multiAgentVersion": null,
+      "additionalSpeedTiers": [],
+      "serviceTiers": [],
+      "defaultServiceTier": null,
+      "availableAccessPrograms": null,
+      "isDefault": false
+    }
+  ]
+}

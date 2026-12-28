@@ -1,0 +1,9 @@
+{
+  "name": "mind-bots",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "bun test",
+    "build": "bun build.ts"
+  }
+}

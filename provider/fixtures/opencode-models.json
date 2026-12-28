@@ -1,0 +1,134 @@
+{
+  "data": [
+    {
+      "providerID": "acme",
+      "id": "acme-large",
+      "modelID": "acme-large",
+      "name": "Acme Large",
+      "type": "chat",
+      "enabled": true,
+      "variants": [
+        {
+          "id": "low"
+        },
+        {
+          "id": "medium"
+        },
+        {
+          "id": "high"
+        }
+      ],
+      "limit": {
+        "context": 200000
+      }
+    },
+    {
+      "providerID": "acme",
+      "id": "acme-large-fast",
+      "modelID": "acme-large",
+      "name": "Acme Large Fast",
+      "type": "chat",
+      "enabled": true,
+      "variants": [
+        {
+          "id": "low"
+        },
+        {
+          "id": "medium"
+        },
+        {
+          "id": "high"
+        }
+      ],
+      "limit": {
+        "context": 200000
+      }
+    },
+    {
+      "providerID": "acme",
+      "id": "acme-pro",
+      "modelID": "acme-pro",
+      "name": "Acme Pro",
+      "type": "chat",
+      "enabled": true,
+      "variants": [
+        {
+          "id": "low"
+        },
+        {
+          "id": "medium"
+        },
+        {
+          "id": "high"
+        },
+        {
+          "id": "max"
+        }
+      ],
+      "limit": {
+        "context": 200000
+      }
+    },
+    {
+      "providerID": "acme",
+      "id": "acme-pro-fast",
+      "modelID": "acme-pro",
+      "name": "Acme Pro Fast",
+      "type": "chat",
+      "enabled": true,
+      "variants": [
+        {
+          "id": "low"
+        },
+        {
+          "id": "medium"
+        },
+        {
+          "id": "high"
+        },
+        {
+          "id": "max"
+        }
+      ],
+      "limit": {
+        "context": 200000
+      }
+    },
+    {
+      "providerID": "acme",
+      "id": "acme-pro-ultrafast",
+      "modelID": "acme-pro",
+      "name": "Acme Pro Ultrafast",
+      "type": "chat",
+      "enabled": true,
+      "variants": [
+        {
+          "id": "low"
+        },
+        {
+          "id": "medium"
+        },
+        {
+          "id": "high"
+        },
+        {
+          "id": "max"
+        }
+      ],
+      "limit": {
+        "context": 200000
+      }
+    },
+    {
+      "providerID": "example-local",
+      "id": "example-small",
+      "modelID": "/example/models/small",
+      "name": "Example Small (local)",
+      "enabled": true,
+      "variants": [],
+      "limit": {
+        "context": 32768
+      }
+    }
+  ]
+}

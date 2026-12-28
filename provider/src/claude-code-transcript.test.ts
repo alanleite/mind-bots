@@ -1,0 +1,185 @@
+import { expect, test } from "bun:test"
+import { join } from "node:path"
+import {
+  claudeModels,
+  historyOf,
+  initialStream,
+  initialTail,
+  parseLines,
+  permissionReply,
+  projectDir,
+  registryOf,
+  splitRef,
+  subagentRef,
+  summarize,
+  translateLines,
+  translateStream,
+  type Line,
+} from "./claude-code-transcript"
+import type { ProviderEvent } from "./contract"
+
+const fixtures = join(import.meta.dir, "..", "fixtures", "claude-code")
+const lines = async (name: string) => parseLines(await Bun.file(join(fixtures, name)).text())
+
+test("summary of a real sanitized session: the title given by User beats the AI one; folder, client and model come from the transcript", async () => {
+  const summary = summarize(await lines("real-title.jsonl"), [])
+  expect(summary).toMatchObject({ title: "User's title", cwd: "/example/workspace/app", via: "opencode" })
+  expect(summary.model).toStartWith("example-")
+  expect(summary.created).toBeLessThanOrEqual(summary.updated!)
+})
+
+test("summary without a title given by User uses the AI one; with neither, the user's first message, shortened", async () => {
+  expect(summarize(await lines("real-queue.jsonl"), []).title).toBe("AI title")
+  expect(summarize(await lines("permission.jsonl"), [])).toMatchObject({ title: "Run the bash command: touch fixture.txt", via: "sdk-cli", model: "example-small-1", reasoning: "medium" })
+})
+
+test("a message sent in the middle of the turn (queued_command) counts as a user message, without repeating", async () => {
+  const history = historyOf(await lines("real-queue.jsonl"))
+  const users = history.filter((message) => message.from === "user")
+  expect(users.length).toBeGreaterThan(1)
+  expect(new Set(users.map((message) => message.harnessId)).size).toBe(users.length)
+  expect(history.filter((message) => message.from !== "tool").every((message) => message.text.startsWith("text "))).toBe(true)
+})
+
+test("loaded conversation: user and agent text and the tool call with its result; reasoning and the interruption mark are left out", async () => {
+  const history = historyOf(await lines("permission.jsonl"))
+  expect(history.map((message) => message.from)).toEqual(["user", "tool", "agent", "user", "agent"])
+  expect(history[0]!.text).toBe("Run the bash command: touch fixture.txt")
+  expect(history.some((message) => message.text.includes("interrupted"))).toBe(false)
+})
+
+test("live from the transcript: user message, model in use with its level, tool activity, agent speech with a stable id and end of turn", async () => {
+  const result = translateLines(initialTail(), "s1", await lines("permission.jsonl"), 1_000_000)
+  const types = result.events.map((event) => event.type)
+  expect(types[0]).toBe("userSaid")
+  expect(result.events).toContainEqual({ type: "agentModelChanged", agentRef: "s1", model: "example-small-1", reasoning: "medium" })
+  expect(result.events).toContainEqual({ type: "agentActivity", agentRef: "s1", activity: "touch fixture.txt", kind: "command" })
+  expect(result.events).toContainEqual(expect.objectContaining({ type: "agentSaid", messageId: "msg_01Fixture000000000000002:0" }))
+  expect(result.events.filter((event) => event.type === "agentModelChanged")).toHaveLength(1)
+  expect(result.ended).toBe(true)
+  const again = translateLines(result.state, "s1", await lines("permission.jsonl"), 1_000_000)
+  expect(again.events.filter((event) => event.type === "userSaid")).toHaveLength(0)
+})
+
+test("a new AI title arrives live, but does not override the title given by User", () => {
+  const ai: Line = { type: "ai-title", aiTitle: "AI name" }
+  const custom: Line = { type: "custom-title", customTitle: "User's name" }
+  expect(translateLines(initialTail(), "s1", [ai], 1).title).toBe("AI name")
+  const named = translateLines(initialTail(), "s1", [custom], 1)
+  expect(named.title).toBe("User's name")
+  expect(translateLines(named.state, "s1", [ai], 1).title).toBeUndefined()
+})
+
+test("task list (TodoWrite) becomes the node's activity list; an MCP tool shows the tool name", () => {
+  const line: Line = {
+    type: "assistant",
+    message: {
+      id: "m1",
+      content: [
+        { type: "tool_use", name: "TodoWrite", input: { todos: [{ content: "read", status: "completed" }, { content: "test", status: "in_progress" }] } },
+        { type: "tool_use", name: "mcp__opencode__shell", input: { command: "bun test" } },
+      ],
+    },
+  }
+  const events = translateLines(initialTail(), "s1", [line], 1).events
+  expect(events).toContainEqual({ type: "agentTasksChanged", agentRef: "s1", tasks: [{ title: "read", status: "done" }, { title: "test", status: "in_progress" }] })
+  expect(events).toContainEqual({ type: "agentActivity", agentRef: "s1", activity: "bun test", kind: "command" })
+})
+
+test("CLI stream (stream-json) recorded in a test session: streaming text with the same id as the speech in the transcript, permission request and interruption", async () => {
+  let state = initialStream()
+  const events: ProviderEvent[] = []
+  for (const message of await lines("permission-flow.jsonl")) {
+    const result = translateStream(state, "s1", message)
+    state = result.state
+    events.push(...result.events)
+  }
+  const asked = events.find((event) => event.type === "agentAsked")
+  expect(asked).toMatchObject({ kind: "permission", text: "Bash: Create the file fixture.txt" })
+  expect(events).toContainEqual(expect.objectContaining({ type: "agentActivity", kind: "waiting", activity: "waiting for permission: Bash" }))
+  const partials = events.filter((event) => event.type === "agentTextPartial")
+  const said = translateLines(initialTail(), "s1", await lines("permission.jsonl"), 1).events.flatMap((event) => (event.type === "agentSaid" ? [event.messageId] : []))
+  expect(partials.length).toBeGreaterThan(5)
+  expect(said).toContain((partials.find((event) => event.messageId.startsWith("msg_01Fixture000000000000002")) as { messageId: string }).messageId)
+  const first = partials.filter((event) => event.messageId === "msg_01Fixture000000000000002:0").at(-1) as { text: string }
+  const final = (await lines("permission.jsonl")).find((line) => line.message?.id === "msg_01Fixture000000000000002" && line.message.content[0].type === "text")!
+  expect(first.text).toBe(final.message.content[0].text)
+  expect(state.requests[(asked as { requestId: string }).requestId]).toMatchObject({ tool: "Bash" })
+})
+
+test("reply to the request: allow returns the input; deny carries the reason; question answers each question", () => {
+  const request = { tool: "Bash", input: { command: "touch x" } }
+  expect(permissionReply(request, "permission", "allow")).toEqual({ behavior: "allow", updatedInput: { command: "touch x" } })
+  expect(permissionReply(request, "permission", "deny")).toMatchObject({ behavior: "deny" })
+  expect(permissionReply({ tool: "AskUserQuestion", input: { questions: [{ question: "Which?" }] } }, "question", "blue")).toEqual({
+    behavior: "allow",
+    updatedInput: { questions: [{ question: "Which?" }], answers: { "Which?": "blue" } },
+  })
+})
+
+test("models from the CLI initialize: one per resolved model, with the effort levels; the default shortcut is dropped", async () => {
+  const models = claudeModels(await Bun.file(join(fixtures, "models.json")).json())
+  expect(models.map((model) => model.ref)).not.toContain("default")
+  expect(new Set(models.map((model) => model.ref)).size).toBe(models.length)
+  expect(models).toContainEqual({ ref: "example-small-1", title: "Example Small 1", reasoning: ["low", "medium", "high"] })
+  expect(models.find((model) => model.ref === "example-legacy-0")?.reasoning).toEqual([])
+})
+
+test("process registry: only live processes count; state and client come from the file", async () => {
+  const entry = await Bun.file(join(fixtures, "registry.json")).json()
+  expect(registryOf([entry, { ...entry, pid: 1, sessionId: "dead" }], (pid) => pid === 4242)).toEqual(new Map([[entry.sessionId, { pid: 4242, status: "busy", via: "opencode" }]]))
+})
+
+test("project folder and subagent refs", () => {
+  expect(projectDir("/Users/a/.config/x_y")).toBe("-Users-a--config-x-y")
+  expect(splitRef(subagentRef("s1", "a2"))).toEqual({ session: "s1", agent: "a2" })
+  expect(splitRef("s1")).toEqual({ session: "s1" })
+})
+
+const toolEvents = async () => translateLines(initialTail(), "s1", await lines("tools.jsonl"), 1_000_000).events.flatMap((event) => (event.type === "agentTool" ? [event.tool] : []))
+
+test("live tool calls: one running entry per call and one ending entry with the same id, output and exit code", async () => {
+  const tools = await toolEvents()
+  const first = tools.filter((tool) => tool.id === "toolu_b1")
+  expect(first.map((tool) => tool.state)).toEqual(["running", "done"])
+  expect(first[1]).toMatchObject({ kind: "command", name: "Bash", description: "Run the tests", output: "M src/app.ts\n3 pass", exit: 0 })
+  expect(first[0]!.summary).toBe("git status --short bun test src/app.test.ts curl -H \"Authorization: Bearer ***\" https://api.example.com")
+  expect(first[0]!.detail).toContain("git status --short\nbun test src/app.test.ts\n")
+  expect(first[0]!.detail).not.toContain("abcdef123456789")
+})
+
+test("a failed command carries its exit code and the output without the prefix", async () => {
+  const failed = (await toolEvents()).filter((tool) => tool.id === "toolu_b2" && tool.state === "failed")
+  expect(failed).toEqual([expect.objectContaining({ exit: 1, output: "(eval):1: no matches found: *.txt", summary: "ls *.txt" })])
+})
+
+test("file, search, web, subagent and MCP calls get their summary; the todo list is not a tool entry", async () => {
+  const tools = await toolEvents()
+  const summary = (id: string) => tools.find((tool) => tool.id === id)!
+  expect(summary("toolu_r1")).toMatchObject({ kind: "file", summary: "/home/user/projects/app/src/app.ts" })
+  expect(tools.find((tool) => tool.id === "toolu_r1" && tool.state === "done")!.output).toBe("1: export const app = 1")
+  expect(summary("toolu_e1").kind).toBe("file")
+  expect(summary("toolu_g1").summary).toBe("app · /home/user/projects/app/src")
+  expect(summary("toolu_w1")).toMatchObject({ kind: "web", summary: "https://example.com/docs" })
+  expect(summary("toolu_t1")).toMatchObject({ kind: "delegating", summary: "Review the change" })
+  expect(summary("toolu_m1")).toMatchObject({ kind: "other", summary: "docs · search_pages" })
+  expect(tools.some((tool) => tool.id === "toolu_d1")).toBe(false)
+})
+
+test("a result that arrives in a later batch still ends the call", async () => {
+  const all = await lines("tools.jsonl")
+  const first = translateLines(initialTail(), "s1", all.slice(0, 2), 1)
+  expect(first.state.tools).toHaveProperty("toolu_b1")
+  const second = translateLines(first.state, "s1", all.slice(2, 3), 1)
+  expect(second.events).toEqual([expect.objectContaining({ type: "agentTool", tool: expect.objectContaining({ id: "toolu_b1", state: "done" }) })])
+  expect(second.state.tools).toEqual({})
+})
+
+test("history keeps tool calls in order between the messages, with final state; a call without a result stays running", async () => {
+  const history = historyOf(await lines("tools.jsonl"))
+  expect(history.map((message) => message.from)).toEqual(["user", ...Array(9).fill("tool"), "agent"])
+  const tools = history.flatMap((message) => (message.tool ? [message.tool] : []))
+  expect(tools.map((tool) => tool.state)).toEqual(["done", "failed", "done", "done", "done", "done", "done", "done", "running"])
+  expect(tools[1]).toMatchObject({ exit: 1 })
+  expect(history[1]!.text).toBe(tools[0]!.summary)
+})

@@ -1,0 +1,7 @@
+node_modules/
+**/dist/*
+!mind-bots/dist/assets.d.ts
+.DS_Store
+*.log
+.env
+map.json

@@ -1,0 +1,9 @@
+{
+  "name": "@mind-bots/core",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "bun test",
+    "demo": "bun run demo.ts"
+  }
+}

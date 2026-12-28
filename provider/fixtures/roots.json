@@ -1,0 +1,8 @@
+{
+ "simple": "ses_fixture0000000000000000004",
+ "subagent": "ses_fixture0000000000000000005",
+ "permission": "ses_fixture0000000000000000002",
+ "interrupt": "ses_fixture0000000000000000001",
+ "todo": "ses_fixture0000000000000000006",
+ "question": "ses_fixture0000000000000000003"
+}

@@ -1,0 +1,410 @@
+import type { ActivityKind, AgentTask, ToolCall } from "../../core/index"
+import type { HarnessMessage, ProviderEvent, RequestKind } from "./contract"
+import type { ModelInfo } from "./provider"
+import { textMentions, type Mention } from "./references"
+import { toolCall } from "./tools"
+import { toolKind, toolLabel } from "./translate"
+
+export type Line = Record<string, any>
+
+export type SessionSummary = {
+  cwd?: string
+  via?: string
+  created?: number
+  updated?: number
+  title?: string
+  model?: string
+  reasoning?: string
+  tokens?: number
+}
+
+export type PendingTool = { name: string; kind: ActivityKind; input: Record<string, any> }
+
+export type TailState = {
+  customTitle: boolean
+  texts: Record<string, number>
+  users: string[]
+  tools: Record<string, PendingTool>
+  model?: string
+  reasoning?: string
+}
+
+export type StreamState = {
+  message?: string
+  blocks: Record<number, string>
+  ordinals: Record<string, number>
+  texts: Record<string, string>
+  requests: Record<string, { tool: string; input: Record<string, any> }>
+  background: number
+}
+
+export const parseLines = (text: string): Line[] =>
+  text.split("\n").flatMap((line) => {
+    if (line.trim() === "") return []
+    try {
+      const value = JSON.parse(line)
+      return value !== null && typeof value === "object" && !Array.isArray(value) ? [value as Line] : []
+    } catch {
+      return []
+    }
+  })
+
+export const projectDir = (cwd: string) => cwd.replace(/[^A-Za-z0-9]/g, "-")
+
+export const subagentRef = (session: string, agent: string) => `${session}:${agent}`
+
+export const splitRef = (ref: string): { session: string; agent?: string } => {
+  const at = ref.indexOf(":")
+  return at < 0 ? { session: ref } : { session: ref.slice(0, at), agent: ref.slice(at + 1) }
+}
+
+const timeOf = (line: Line) => (typeof line.timestamp === "string" ? Date.parse(line.timestamp) : Number.NaN)
+
+const interruption = /^\[Request interrupted by user/
+
+const blocks = (content: unknown): Line[] =>
+  typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content.filter((block) => block !== null && typeof block === "object") : []
+
+const joined = (content: unknown) =>
+  blocks(content)
+    .filter((block) => block.type === "text" && typeof block.text === "string")
+    .map((block) => block.text as string)
+    .join("\n")
+
+export const userText = (line: Line): string | undefined => {
+  if (line.type === "attachment") {
+    if (line.attachment?.type !== "queued_command") return undefined
+    const text = joined(line.attachment.prompt)
+    return text.trim() === "" ? undefined : text
+  }
+  if (line.type !== "user" || line.isMeta === true || line.turnOrigin === "task_notification" || line.promptSource === "system") return undefined
+  const content = blocks(line.message?.content)
+  if (content.some((block) => block.type === "tool_result")) return undefined
+  const text = joined(content)
+  return text.trim() === "" || interruption.test(text.trim()) ? undefined : text
+}
+
+const userId = (line: Line): string | undefined =>
+  line.type === "attachment" ? (typeof line.attachment?.source_uuid === "string" ? line.attachment.source_uuid : undefined) : typeof line.uuid === "string" ? line.uuid : undefined
+
+const tokensOf = (usage: Line | undefined) =>
+  usage ? (usage.input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.output_tokens ?? 0) : undefined
+
+const shortTitle = (text: string) => {
+  const line = text.trim().split("\n")[0]!.trim()
+  return line.length > 80 ? `${line.slice(0, 79)}…` : line
+}
+
+export const summarize = (head: Line[], tail: Line[]): SessionSummary => {
+  const all = [...head, ...tail]
+  const last = <T>(pick: (line: Line) => T | undefined): T | undefined => {
+    for (let index = all.length - 1; index >= 0; index--) {
+      const value = pick(all[index]!)
+      if (value !== undefined) return value
+    }
+    return undefined
+  }
+  const first = <T>(pick: (line: Line) => T | undefined): T | undefined => {
+    for (const line of all) {
+      const value = pick(line)
+      if (value !== undefined) return value
+    }
+    return undefined
+  }
+  const custom = last((line) => (line.type === "custom-title" && typeof line.customTitle === "string" && line.customTitle.trim() !== "" ? line.customTitle.trim() : undefined))
+  const ai = last((line) => (line.type === "ai-title" && typeof line.aiTitle === "string" && line.aiTitle.trim() !== "" ? line.aiTitle.trim() : undefined))
+  const prompt = first((line) => userText(line))
+  const assistant = last((line) => (line.type === "assistant" && typeof line.message?.model === "string" && line.message.model !== "<synthetic>" ? line : undefined))
+  const created = first((line) => (Number.isNaN(timeOf(line)) ? undefined : timeOf(line)))
+  const updated = last((line) => (Number.isNaN(timeOf(line)) ? undefined : timeOf(line)))
+  const title = custom ?? ai ?? (prompt !== undefined ? shortTitle(prompt) : undefined)
+  const cwd = first((line) => (typeof line.cwd === "string" ? line.cwd : undefined))
+  const via = first((line) => (typeof line.entrypoint === "string" ? line.entrypoint : undefined))
+  return {
+    ...(cwd !== undefined ? { cwd } : {}),
+    ...(via !== undefined ? { via } : {}),
+    ...(created !== undefined ? { created } : {}),
+    ...(updated !== undefined ? { updated } : {}),
+    ...(title !== undefined && title !== "" ? { title } : {}),
+    ...(assistant ? { model: assistant.message.model as string } : {}),
+    ...(assistant && typeof assistant.effort === "string" ? { reasoning: assistant.effort as string } : {}),
+    ...(assistant && tokensOf(assistant.message.usage) !== undefined ? { tokens: tokensOf(assistant.message.usage) } : {}),
+  }
+}
+
+export const tailOf = (text: string, fromStart: boolean): Line[] => parseLines(fromStart ? text : text.slice(text.indexOf("\n") + 1))
+
+export const contextOf = (tokens: number, window: number) => Math.min(1, Math.round((tokens / window) * 10000) / 10000)
+
+const toolName = (name: string) => (name.startsWith("mcp__") ? (name.split("__").at(-1) ?? name) : name)
+
+export const toolActivity = (name: string, input: Record<string, any> | undefined): { kind: ActivityKind; activity: string } => {
+  const plain = toolName(name)
+  const lower = plain.toLowerCase()
+  const kind = lower === "askuserquestion" ? "waiting" : lower === "todowrite" ? "other" : toolKind(lower)
+  return { kind, activity: toolLabel(kind, input) ?? `using ${plain}` }
+}
+
+const taskStatus = (status: unknown): AgentTask["status"] => (status === "completed" ? "done" : status === "in_progress" ? "in_progress" : "pending")
+
+export const todosOf = (input: Record<string, any> | undefined): AgentTask[] | undefined =>
+  Array.isArray(input?.todos)
+    ? input!.todos.flatMap((todo: Line) => (typeof todo?.content === "string" && todo.content.trim() !== "" ? [{ title: todo.content.trim(), status: taskStatus(todo.status) }] : []))
+    : undefined
+
+const resultText = (content: unknown): string =>
+  typeof content === "string"
+    ? content
+    : Array.isArray(content)
+      ? content
+          .filter((block) => block !== null && typeof block === "object" && block.type === "text" && typeof block.text === "string")
+          .map((block) => block.text as string)
+          .join("\n")
+      : ""
+
+const exitPrefix = /^Exit code (-?\d+)\n?/
+
+const finished = (id: string, pending: PendingTool, result: Line): ToolCall => {
+  const failed = result.is_error === true
+  const raw = resultText(result.content)
+  const exit = pending.kind === "command" ? exitPrefix.exec(raw) : null
+  const output = exit ? raw.slice(exit[0].length) : raw
+  return toolCall({
+    id,
+    kind: pending.kind,
+    name: pending.name,
+    input: pending.input,
+    state: failed ? "failed" : "done",
+    output,
+    ...(exit ? { exit: Number(exit[1]) } : pending.kind === "command" && !failed ? { exit: 0 } : {}),
+  })
+}
+
+const started = (id: string, pending: PendingTool): ToolCall => toolCall({ id, kind: pending.kind, name: pending.name, input: pending.input, state: "running" })
+
+const isTodo = (name: string) => toolName(name) === "TodoWrite"
+
+export const initialTail = (summary: SessionSummary = {}): TailState => ({
+  customTitle: false,
+  texts: {},
+  users: [],
+  tools: {},
+  ...(summary.model !== undefined ? { model: summary.model } : {}),
+  ...(summary.reasoning !== undefined ? { reasoning: summary.reasoning } : {}),
+})
+
+export type TailResult = { state: TailState; events: ProviderEvent[]; title?: string; ended: boolean }
+
+export const translateLines = (state: TailState, ref: string, lines: Line[], window: number): TailResult => {
+  let current = state
+  let title: string | undefined
+  let ended = false
+  const events: ProviderEvent[] = []
+  for (const line of lines) {
+    if (line.type === "custom-title" && typeof line.customTitle === "string" && line.customTitle.trim() !== "") {
+      current = { ...current, customTitle: true }
+      title = line.customTitle.trim()
+      continue
+    }
+    if (line.type === "ai-title" && typeof line.aiTitle === "string" && line.aiTitle.trim() !== "" && !current.customTitle) {
+      title = line.aiTitle.trim()
+      continue
+    }
+    const said = userText(line)
+    if (said !== undefined) {
+      const id = userId(line)
+      if (id !== undefined && current.users.includes(id)) continue
+      current = { ...current, users: id === undefined ? current.users : [...current.users.slice(-199), id] }
+      events.push({ type: "userSaid", agentRef: ref, text: said, ...(id !== undefined ? { harnessId: id } : {}) })
+      continue
+    }
+    if (line.type === "user" && joined(line.message?.content).trim().match(interruption)) ended = true
+    if (line.type === "user") {
+      for (const block of blocks(line.message?.content)) {
+        if (block.type !== "tool_result" || typeof block.tool_use_id !== "string") continue
+        const pending = current.tools[block.tool_use_id]
+        if (!pending) continue
+        const { [block.tool_use_id]: _, ...rest } = current.tools
+        current = { ...current, tools: rest }
+        events.push({ type: "agentTool", agentRef: ref, tool: finished(block.tool_use_id, pending, block) })
+      }
+    }
+    if (line.type !== "assistant" || typeof line.message !== "object" || line.message === null) continue
+    const message = line.message
+    if (typeof message.model === "string" && message.model !== "<synthetic>") {
+      const reasoning = typeof line.effort === "string" ? line.effort : undefined
+      if (message.model !== current.model || reasoning !== current.reasoning) {
+        const { reasoning: _, ...rest } = current
+        current = { ...rest, model: message.model, ...(reasoning !== undefined ? { reasoning } : {}) }
+        events.push({ type: "agentModelChanged", agentRef: ref, model: message.model, ...(reasoning !== undefined ? { reasoning } : {}) })
+      }
+    }
+    const tokens = tokensOf(message.usage)
+    if (tokens !== undefined && tokens > 0) events.push({ type: "agentContextChanged", agentRef: ref, contextUsed: contextOf(tokens, window) })
+    for (const block of blocks(message.content)) {
+      if (block.type === "thinking" || block.type === "redacted_thinking") events.push({ type: "agentActivity", agentRef: ref, activity: "thinking", kind: "thinking" })
+      if (block.type === "text" && typeof block.text === "string") {
+        const id = typeof message.id === "string" ? message.id : String(line.uuid ?? "")
+        const ordinal = current.texts[id] ?? 0
+        current = { ...current, texts: { ...Object.fromEntries(Object.entries(current.texts).slice(-50)), [id]: ordinal + 1 } }
+        if (block.text.trim() !== "") events.push({ type: "agentSaid", agentRef: ref, text: block.text, messageId: `${id}:${ordinal}` })
+      }
+      if (block.type === "tool_use" && typeof block.name === "string") {
+        const tasks = toolName(block.name) === "TodoWrite" ? todosOf(block.input) : undefined
+        if (tasks) events.push({ type: "agentTasksChanged", agentRef: ref, tasks })
+        else events.push({ type: "agentActivity", agentRef: ref, ...toolActivity(block.name, block.input) })
+        if (!isTodo(block.name) && typeof block.id === "string") {
+          const pending: PendingTool = { name: block.name, kind: toolActivity(block.name, block.input).kind, input: block.input !== null && typeof block.input === "object" ? block.input : {} }
+          current = { ...current, tools: { ...Object.fromEntries(Object.entries(current.tools).slice(-99)), [block.id]: pending } }
+          events.push({ type: "agentTool", agentRef: ref, tool: started(block.id, pending) })
+        }
+      }
+    }
+    if (message.stop_reason === "end_turn") ended = true
+  }
+  return { state: current, events, ...(title !== undefined ? { title } : {}), ended }
+}
+
+export const historyOf = (lines: Line[]): HarnessMessage[] => {
+  const users = new Set<string>()
+  const messages: HarnessMessage[] = []
+  const pending = new Map<string, { at: number; call: PendingTool }>()
+  for (const line of lines) {
+    const said = userText(line)
+    if (said !== undefined) {
+      const id = userId(line)
+      if (id !== undefined && users.has(id)) continue
+      if (id !== undefined) users.add(id)
+      messages.push({ from: "user", text: said, ...(id !== undefined ? { harnessId: id } : {}) })
+      continue
+    }
+    if (line.type === "user") {
+      for (const block of blocks(line.message?.content)) {
+        if (block.type !== "tool_result" || typeof block.tool_use_id !== "string") continue
+        const found = pending.get(block.tool_use_id)
+        if (!found) continue
+        pending.delete(block.tool_use_id)
+        const tool = finished(block.tool_use_id, found.call, block)
+        messages[found.at] = { from: "tool", text: tool.summary, tool }
+      }
+      continue
+    }
+    if (line.type !== "assistant") continue
+    for (const block of blocks(line.message?.content)) {
+      if (block.type === "text" && typeof block.text === "string" && block.text.trim() !== "") messages.push({ from: "agent", text: block.text })
+      if (block.type === "tool_use" && typeof block.name === "string" && typeof block.id === "string" && !isTodo(block.name)) {
+        const call: PendingTool = { name: block.name, kind: toolActivity(block.name, block.input).kind, input: block.input !== null && typeof block.input === "object" ? block.input : {} }
+        const tool = started(block.id, call)
+        pending.set(block.id, { at: messages.length, call })
+        messages.push({ from: "tool", text: tool.summary, tool })
+      }
+    }
+  }
+  return messages
+}
+
+export const mentionsOf = (lines: Line[], directory: string): Mention[] =>
+  lines.flatMap((line, at): Mention[] => {
+    const said = userText(line)
+    if (said !== undefined) return textMentions(said, at, directory)
+    if (line.type !== "assistant") return []
+    return blocks(line.message?.content).flatMap((block) => (block.type === "text" && typeof block.text === "string" ? textMentions(block.text, at, directory) : []))
+  })
+
+export const initialStream = (): StreamState => ({ blocks: {}, ordinals: {}, texts: {}, requests: {}, background: 0 })
+
+const requestText = (request: Line) => {
+  const tool = String(request.display_name ?? request.tool_name ?? "tool")
+  if (request.tool_name === "AskUserQuestion" && Array.isArray(request.input?.questions))
+    return request.input.questions
+      .map((question: Line) => [String(question.question ?? ""), ...(Array.isArray(question.options) ? question.options.map((option: Line) => `- ${String(option.label ?? "")}`) : [])].join("\n"))
+      .join("\n\n")
+  const detail = typeof request.description === "string" && request.description !== "" ? request.description : typeof request.input?.command === "string" ? request.input.command : ""
+  return detail === "" ? tool : `${tool}: ${detail}`
+}
+
+export const requestKind = (tool: string): RequestKind => (tool === "AskUserQuestion" ? "question" : "permission")
+
+export const translateStream = (state: StreamState, ref: string, message: Line): { state: StreamState; events: ProviderEvent[] } => {
+  if (message.type === "stream_event" && message.parent_tool_use_id == null) {
+    const event = message.event ?? {}
+    if (event.type === "message_start" && typeof event.message?.id === "string") return { state: { ...state, message: event.message.id, blocks: {} }, events: [] }
+    if (event.type === "content_block_start" && state.message !== undefined) {
+      const type = event.content_block?.type
+      if (type === "text") {
+        const ordinal = state.ordinals[state.message] ?? 0
+        const id = `${state.message}:${ordinal}`
+        return {
+          state: { ...state, blocks: { ...state.blocks, [event.index]: id }, ordinals: { ...state.ordinals, [state.message]: ordinal + 1 }, texts: { ...state.texts, [id]: "" } },
+          events: [{ type: "agentActivity", agentRef: ref, activity: "responding", kind: "writing" }],
+        }
+      }
+      if (type === "thinking" || type === "redacted_thinking") return { state, events: [{ type: "agentActivity", agentRef: ref, activity: "thinking", kind: "thinking" }] }
+      return { state, events: [] }
+    }
+    if (event.type === "content_block_delta" && event.delta?.type === "text_delta" && typeof event.delta.text === "string") {
+      const id = state.blocks[event.index]
+      if (id === undefined) return { state, events: [] }
+      const text = (state.texts[id] ?? "") + event.delta.text
+      return { state: { ...state, texts: { ...state.texts, [id]: text } }, events: [{ type: "agentTextPartial", agentRef: ref, messageId: id, text }] }
+    }
+    if (event.type === "content_block_stop") {
+      const id = state.blocks[event.index]
+      if (id === undefined) return { state, events: [] }
+      const { [id]: _, ...texts } = state.texts
+      return { state: { ...state, texts }, events: [] }
+    }
+    return { state, events: [] }
+  }
+  if (message.type === "control_request" && message.request?.subtype === "can_use_tool" && typeof message.request_id === "string") {
+    const request = message.request
+    const tool = String(request.tool_name ?? "")
+    return {
+      state: { ...state, requests: { ...state.requests, [message.request_id]: { tool, input: request.input ?? {} } } },
+      events: [
+        { type: "agentAsked", agentRef: ref, requestId: message.request_id, kind: requestKind(tool), text: requestText(request) },
+        { type: "agentStateChanged", agentRef: ref, state: "waiting_user" },
+        { type: "agentActivity", agentRef: ref, activity: tool === "AskUserQuestion" ? "waiting for an answer" : `waiting for permission: ${String(request.display_name ?? tool)}`, kind: "waiting" },
+      ],
+    }
+  }
+  if (message.type === "control_cancel_request" && typeof message.request_id === "string" && message.request_id in state.requests) {
+    const { [message.request_id]: _, ...requests } = state.requests
+    return {
+      state: { ...state, requests },
+      events: [{ type: "agentRequestClosed", agentRef: ref, requestId: message.request_id }, ...(Object.keys(requests).length === 0 ? [{ type: "agentStateChanged" as const, agentRef: ref, state: "working" as const }] : [])],
+    }
+  }
+  if (message.type === "system" && message.subtype === "background_tasks_changed" && Array.isArray(message.tasks)) return { state: { ...state, background: message.tasks.length }, events: [] }
+  if (message.type === "assistant" && message.parent_tool_use_id == null && typeof message.message?.id === "string") return { state: { ...state, message: message.message.id }, events: [] }
+  return { state, events: [] }
+}
+
+export const permissionReply = (request: { tool: string; input: Record<string, any> }, kind: RequestKind, answer: string): Record<string, unknown> => {
+  if (kind === "question") {
+    const questions: Line[] = Array.isArray(request.input.questions) ? request.input.questions : []
+    return { behavior: "allow", updatedInput: { ...request.input, answers: Object.fromEntries(questions.map((question) => [String(question.question ?? ""), answer])) } }
+  }
+  return answer === "allow" ? { behavior: "allow", updatedInput: request.input } : { behavior: "deny", message: "denied by User on the map" }
+}
+
+export const claudeModels = (response: Line | undefined): ModelInfo[] => {
+  const seen = new Set<string>()
+  return (Array.isArray(response?.models) ? response!.models : []).flatMap((entry: Line): ModelInfo[] => {
+    const ref = typeof entry.resolvedModel === "string" ? entry.resolvedModel : typeof entry.value === "string" ? entry.value : undefined
+    if (ref === undefined || entry.value === "default" || seen.has(ref)) return []
+    seen.add(ref)
+    return [{ ref, title: typeof entry.displayName === "string" ? entry.displayName : ref, reasoning: Array.isArray(entry.supportedEffortLevels) ? entry.supportedEffortLevels.filter((level: unknown) => typeof level === "string") : [] }]
+  })
+}
+
+export type Running = { pid: number; status: string; via?: string }
+
+export const registryOf = (entries: Line[], alive: (pid: number) => boolean): Map<string, Running> =>
+  new Map(
+    entries.flatMap((entry): [string, Running][] =>
+      typeof entry.sessionId === "string" && typeof entry.pid === "number" && alive(entry.pid)
+        ? [[entry.sessionId, { pid: entry.pid, status: typeof entry.status === "string" ? entry.status : "busy", ...(typeof entry.entrypoint === "string" ? { via: entry.entrypoint } : {}) }]]
+        : [],
+    ),
+  )

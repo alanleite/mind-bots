@@ -1,0 +1,220 @@
+{
+ "data": [
+  {
+   "id": "00000000-0000-4000-9000-000000000022",
+   "environments": [
+    {
+     "environmentId": "local",
+     "cwd": "/example/workspace/app",
+     "runtimeWorkspaceRoots": [
+      "/example/workspace/app"
+     ]
+    }
+   ],
+   "extra": null,
+   "sessionId": "00000000-0000-4000-9000-000000000022",
+   "forkedFromId": null,
+   "attachedToThreadId": null,
+   "parentThreadId": null,
+   "preview": "Say hello",
+   "ephemeral": false,
+   "section": null,
+   "sectionEnteredAt": null,
+   "projectId": null,
+   "historyMode": "paginated",
+   "modelProvider": "local",
+   "model": "example-local",
+   "reasoningEffort": null,
+   "createdAt": 1774692021,
+   "updatedAt": 1774692027,
+   "recencyAt": 1774692025,
+   "status": {
+    "type": "idle"
+   },
+   "path": "/example/codex/sessions/fixture-01.jsonl",
+   "cwd": "/example/workspace/app",
+   "cliVersion": "0.0.0",
+   "originator": "x",
+   "source": "vscode",
+   "canAcceptDirectInput": null,
+   "threadSource": null,
+   "agentNickname": null,
+   "agentRole": null,
+   "gitInfo": null,
+   "name": null,
+   "daybreakEnabled": null,
+   "daybreakProgramPropagationEnrolled": false,
+   "turns": []
+  },
+  {
+   "id": "00000000-0000-4000-9000-000000000029",
+   "environments": [
+    {
+     "environmentId": "local",
+     "cwd": "/example/workspace/app",
+     "runtimeWorkspaceRoots": [
+      "/example/workspace/app"
+     ]
+    }
+   ],
+   "extra": null,
+   "sessionId": "00000000-0000-4000-9000-000000000029",
+   "forkedFromId": null,
+   "attachedToThreadId": null,
+   "parentThreadId": null,
+   "preview": "Say hello",
+   "ephemeral": false,
+   "section": null,
+   "sectionEnteredAt": null,
+   "projectId": null,
+   "historyMode": "paginated",
+   "modelProvider": "local",
+   "model": "example-local",
+   "reasoningEffort": null,
+   "createdAt": 1774692017,
+   "updatedAt": 1774692019,
+   "recencyAt": 1774692017,
+   "status": {
+    "type": "idle"
+   },
+   "path": "/example/codex/sessions/fixture-02.jsonl",
+   "cwd": "/example/workspace/app",
+   "cliVersion": "0.0.0",
+   "originator": "x",
+   "source": "vscode",
+   "canAcceptDirectInput": null,
+   "threadSource": null,
+   "agentNickname": null,
+   "agentRole": null,
+   "gitInfo": null,
+   "name": null,
+   "daybreakEnabled": null,
+   "daybreakProgramPropagationEnrolled": false,
+   "turns": []
+  },
+  {
+   "id": "00000000-0000-4000-9000-000000000030",
+   "environments": [
+    {
+     "environmentId": "local",
+     "cwd": "/example/workspace/app",
+     "runtimeWorkspaceRoots": [
+      "/example/workspace/app"
+     ]
+    }
+   ],
+   "extra": null,
+   "sessionId": "00000000-0000-4000-9000-000000000030",
+   "forkedFromId": null,
+   "attachedToThreadId": null,
+   "parentThreadId": null,
+   "preview": "Say hello",
+   "ephemeral": false,
+   "section": null,
+   "sectionEnteredAt": null,
+   "projectId": null,
+   "historyMode": "paginated",
+   "modelProvider": "local",
+   "model": "example-local",
+   "reasoningEffort": null,
+   "createdAt": 1774692012,
+   "updatedAt": 1774692014,
+   "recencyAt": 1774692012,
+   "status": {
+    "type": "systemError"
+   },
+   "path": "/example/codex/sessions/fixture-03.jsonl",
+   "cwd": "/example/workspace/app",
+   "cliVersion": "0.0.0",
+   "originator": "x",
+   "source": "vscode",
+   "canAcceptDirectInput": null,
+   "threadSource": null,
+   "agentNickname": null,
+   "agentRole": null,
+   "gitInfo": null,
+   "name": null,
+   "daybreakEnabled": null,
+   "daybreakProgramPropagationEnrolled": false,
+   "turns": []
+  },
+  {
+   "id": "00000000-0000-4000-9000-000000000031",
+   "environments": null,
+   "extra": null,
+   "sessionId": "00000000-0000-4000-9000-000000000031",
+   "forkedFromId": null,
+   "attachedToThreadId": null,
+   "parentThreadId": null,
+   "preview": "Say hello",
+   "ephemeral": false,
+   "section": null,
+   "sectionEnteredAt": null,
+   "projectId": null,
+   "historyMode": "paginated",
+   "modelProvider": "local",
+   "model": "example-local",
+   "reasoningEffort": null,
+   "createdAt": 1774692006,
+   "updatedAt": 1774692010,
+   "recencyAt": 1774692008,
+   "status": {
+    "type": "notLoaded"
+   },
+   "path": "/example/codex/sessions/fixture-04.jsonl",
+   "cwd": "/example/workspace/app",
+   "cliVersion": "0.0.0",
+   "originator": "x",
+   "source": "vscode",
+   "canAcceptDirectInput": null,
+   "threadSource": null,
+   "agentNickname": null,
+   "agentRole": null,
+   "gitInfo": null,
+   "name": null,
+   "daybreakEnabled": null,
+   "daybreakProgramPropagationEnrolled": null,
+   "turns": []
+  },
+  {
+   "id": "00000000-0000-4000-9000-000000000032",
+   "environments": null,
+   "extra": null,
+   "sessionId": "00000000-0000-4000-9000-000000000032",
+   "forkedFromId": null,
+   "attachedToThreadId": null,
+   "parentThreadId": null,
+   "preview": "greet me",
+   "ephemeral": false,
+   "section": null,
+   "sectionEnteredAt": null,
+   "projectId": null,
+   "historyMode": "paginated",
+   "modelProvider": "openai",
+   "model": "acme-large",
+   "reasoningEffort": null,
+   "createdAt": 1774692000,
+   "updatedAt": 1774692004,
+   "recencyAt": 1774692002,
+   "status": {
+    "type": "notLoaded"
+   },
+   "path": "/example/codex/sessions/fixture-05.jsonl",
+   "cwd": "/tmp/other",
+   "cliVersion": "0.0.0",
+   "originator": "x",
+   "source": "vscode",
+   "canAcceptDirectInput": null,
+   "threadSource": null,
+   "agentNickname": null,
+   "agentRole": null,
+   "gitInfo": null,
+   "name": null,
+   "daybreakEnabled": null,
+   "daybreakProgramPropagationEnrolled": null,
+   "turns": []
+  }
+ ],
+ "nextCursor": null,
+ "backwardsCursor": "2026-03-28T10:00:23.463Z"
+}

@@ -1,0 +1,12 @@
+{
+  "name": "@mind-bots/provider",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "bun test",
+    "demo:sim": "bun run demo.ts sim",
+    "demo:opencode": "bun run demo.ts opencode",
+    "demo:core:sim": "bun run demo-core.ts sim",
+    "demo:core:opencode": "bun run demo-core.ts opencode"
+  }
+}

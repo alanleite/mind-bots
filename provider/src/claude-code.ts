@@ -1,0 +1,708 @@
+import { randomUUID } from "node:crypto"
+import { existsSync, statSync, watch, type FSWatcher } from "node:fs"
+import { readdir, stat } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { AgentState, MindMap, ModelSelection } from "../../core/index"
+import type { HarnessMessage, ProviderEvent } from "./contract"
+import {
+  claudeModels,
+  contextOf,
+  historyOf,
+  initialStream,
+  initialTail,
+  mentionsOf,
+  parseLines,
+  permissionReply,
+  projectDir,
+  registryOf,
+  splitRef,
+  subagentRef,
+  summarize,
+  tailOf,
+  translateLines,
+  translateStream,
+  type Line,
+  type Running,
+  type SessionSummary,
+  type StreamState,
+  type TailState,
+} from "./claude-code-transcript"
+import { projectFacts, projectGroup } from "./opencode-sessions"
+import { catalogPage, cleanFolder, type CatalogItem, type Host, type ModelInfo, type Provider } from "./provider"
+import { recognitionEvent, recognize, type Recognition } from "./references"
+import { adoptChildren, describeFixes, followed, followsTitle, groupPlacement, nodeOfSession, placeSession, touched, unownedSessions, type SessionHint } from "./sessions"
+
+export const claudeCodeName = "claude-code"
+
+export type Proc = { write: (line: string) => void; end: () => void; kill: () => void; lines: AsyncIterable<string>; exited: Promise<number> }
+
+export type Spawn = (args: string[], cwd: string) => Proc
+
+export type ClaudeCodeConfig = {
+  root: string
+  contextWindow: number
+  bin?: string
+  spawn?: Spawn
+  watch?: boolean
+  alive?: (pid: number) => boolean
+  log?: (message: string) => void
+  now?: () => number
+}
+
+type Entry = { ref: string; parent?: string; path: string; size: number; mtimeMs: number; summary: SessionSummary; description?: string; finished?: boolean }
+
+type Tail = { path: string; offset: number; rest: string; state: TailState; cwd?: string }
+
+type Run = { proc: Proc; ref: string; stream: StreamState; busy: boolean; ended: boolean; model?: string }
+
+const headBytes = 65_536
+const tailBytes = 262_144
+const snapshotMs = 10_000
+const modelsMs = 600_000
+const secrets = ["OPENCODE_SERVER_PASSWORD", "MV_OPENCODE_PASSWORD", "CLAUDE_AGENT_SDK_VERSION"]
+const streamArgs = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
+const controlArgs = [...streamArgs, "--include-partial-messages", "--permission-prompt-tool", "stdio"]
+
+const linesOf = async function* (stream: ReadableStream<Uint8Array>) {
+  const decoder = new TextDecoder()
+  let buffer = ""
+  for await (const chunk of stream) {
+    buffer += decoder.decode(chunk, { stream: true })
+    for (let at = buffer.indexOf("\n"); at >= 0; at = buffer.indexOf("\n")) {
+      yield buffer.slice(0, at)
+      buffer = buffer.slice(at + 1)
+    }
+  }
+  if (buffer.trim() !== "") yield buffer
+}
+
+export const childEnv = (): Record<string, string | undefined> => Object.fromEntries(Object.entries(process.env).filter(([key]) => !secrets.includes(key)))
+
+export const spawnClaude =
+  (bin: string): Spawn =>
+  (args, cwd) => {
+    const proc = Bun.spawn([bin, ...args], { cwd, env: childEnv(), stdin: "pipe", stdout: "pipe", stderr: "ignore" })
+    return {
+      write: (line) => {
+        proc.stdin.write(`${line}\n`)
+        proc.stdin.flush()
+      },
+      end: () => void proc.stdin.end(),
+      kill: () => proc.kill(),
+      lines: linesOf(proc.stdout),
+      exited: proc.exited,
+    }
+  }
+
+const isAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as { code?: string }).code === "EPERM"
+  }
+}
+
+const userLine = (text: string) => JSON.stringify({ type: "user", message: { role: "user", content: text } })
+
+const modelArgs = (model: string | undefined, reasoning: string | undefined) => [...(model ? ["--model", model] : []), ...(reasoning ? ["--effort", reasoning] : [])]
+
+export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => {
+  const listeners = new Set<(event: ProviderEvent) => void>()
+  const spawn = config.spawn ?? spawnClaude(config.bin ?? "claude")
+  const alive = config.alive ?? isAlive
+  const log = config.log ?? ((message: string) => console.error(message))
+  const now = config.now ?? Date.now
+  const projects = join(config.root, "projects")
+  const sessionsDir = join(config.root, "sessions")
+  const entries = new Map<string, Entry>()
+  const tails = new Map<string, Tail>()
+  const runs = new Map<string, Run>()
+  const humans = new Set<string>()
+  const mapTexts = new Map<string, string[]>()
+  const recognitions = new Map<string, Recognition>()
+  const scannedAt = new Map<string, number>()
+  const watchers: FSWatcher[] = []
+  let registry = new Map<string, Running>()
+  let chain: Promise<unknown> = Promise.resolve()
+  let scans: Promise<unknown> = Promise.resolve()
+  let host: Host | undefined
+  let snapshotAt = 0
+  let models: { at: number; list: ModelInfo[] } | undefined
+  let unreported: string[] = []
+  let closed = false
+
+  const emit = (events: ProviderEvent[]) => events.forEach((event) => listeners.forEach((listener) => listener(event)))
+  const queue = <T>(work: () => Promise<T>): Promise<T> => {
+    const run = chain.then(work)
+    chain = run.catch((error) => log(`claude-code: ${String(error)}`))
+    return run
+  }
+
+  const readText = (path: string, start: number, end?: number) => Bun.file(path).slice(start, end).text()
+
+  const refresh = async (ref: string, path: string, parent?: string) => {
+    const info = await stat(path).catch(() => undefined)
+    if (!info) return undefined
+    const known = entries.get(ref)
+    const meta = parent === undefined ? undefined : await Bun.file(path.replace(/\.jsonl$/, ".meta.json")).json().catch(() => undefined)
+    const details = meta ? { ...(typeof meta.description === "string" ? { description: meta.description } : {}), ...(typeof meta.finished === "boolean" ? { finished: meta.finished } : {}) } : {}
+    if (known && known.size === info.size && known.mtimeMs === info.mtimeMs) {
+      const entry = { ...known, ...details }
+      entries.set(ref, entry)
+      return entry
+    }
+    const head = parseLines(await readText(path, 0, Math.min(info.size, headBytes)))
+    const tail = info.size <= headBytes ? [] : tailOf(await readText(path, Math.max(headBytes, info.size - tailBytes)), false)
+    const entry: Entry = { ref, ...(parent !== undefined ? { parent } : {}), path, size: info.size, mtimeMs: info.mtimeMs, summary: summarize(head, tail), ...details }
+    entries.set(ref, entry)
+    return entry
+  }
+
+  const scan = async (force = false) => {
+    if (!force && now() - snapshotAt < snapshotMs) return
+    const seen = new Set<string>()
+    const dirs = await readdir(projects).catch(() => [] as string[])
+    for (const dir of dirs) {
+      const names = await readdir(join(projects, dir)).catch(() => [] as string[])
+      for (const name of names) {
+        if (name.endsWith(".jsonl")) {
+          const ref = name.slice(0, -6)
+          if (await refresh(ref, join(projects, dir, name))) seen.add(ref)
+          continue
+        }
+        const agents = await readdir(join(projects, dir, name, "subagents")).catch(() => [] as string[])
+        for (const file of agents) {
+          const match = file.match(/^agent-(.+)\.jsonl$/)
+          if (!match) continue
+          const ref = subagentRef(name, match[1]!)
+          if (await refresh(ref, join(projects, dir, name, "subagents", file), name)) seen.add(ref)
+        }
+      }
+    }
+    for (const ref of [...entries.keys()]) if (!seen.has(ref)) entries.delete(ref)
+    snapshotAt = now()
+  }
+
+  const cwdOf = (entry: Entry): string | undefined => entry.summary.cwd ?? (entry.parent ? entries.get(entry.parent)?.summary.cwd : undefined)
+  const viaOf = (entry: Entry): string | undefined => entry.summary.via ?? (entry.parent ? entries.get(entry.parent)?.summary.via : undefined)
+  const fromOpenCode = (entry: Entry) => viaOf(entry) === "opencode"
+  const childrenOf = (ref: string) => [...entries.values()].filter((entry) => entry.parent === ref)
+  const mains = () => [...entries.values()].filter((entry) => entry.parent === undefined && cwdOf(entry) !== undefined)
+
+  const hintOf = (entry: Entry, map: MindMap): SessionHint => {
+    const cwd = cwdOf(entry)
+    const human = humans.has(entry.ref) || entry.summary.via === "cli"
+    return {
+      ref: entry.ref,
+      ...(entry.description ?? entry.summary.title ? { title: entry.description ?? entry.summary.title } : {}),
+      ...(entry.summary.model !== undefined ? { model: entry.summary.model } : {}),
+      ...(entry.summary.reasoning !== undefined ? { reasoning: entry.summary.reasoning } : {}),
+      ...(entry.parent !== undefined ? { parentRef: entry.parent, parentFixed: true } : {}),
+      ...(cwd !== undefined ? { group: projectGroup(map, cwd).group, folder: cwd } : {}),
+      lastActivity: entry.summary.updated ?? entry.mtimeMs,
+      ...(human ? { interaction: { human: true } } : {}),
+    }
+  }
+
+  const followHint = (entry: Entry, map: MindMap): SessionHint => {
+    const hint = hintOf(entry, map)
+    if (!fromOpenCode(entry) || entry.parent !== undefined) return hint
+    const { group: _, folder: __, ...rest } = hint
+    return rest
+  }
+
+  const otherProcess = (ref: string) => {
+    const running = registry.get(splitRef(ref).session)
+    return running && !runs.has(splitRef(ref).session) ? running : undefined
+  }
+
+  const isRunning = (entry: Entry): boolean => {
+    if (entry.parent !== undefined) {
+      const parent = entries.get(entry.parent)
+      return entry.finished === false && parent !== undefined && isRunning(parent)
+    }
+    const run = runs.get(entry.ref)
+    if (run) return run.busy
+    return registry.get(entry.ref)?.status === "busy"
+  }
+
+  const stateOf = (entry: Entry): AgentState => (isRunning(entry) ? "working" : "idle")
+
+  const follow = (entry: Entry, fromStart = false) => {
+    if (tails.has(entry.ref)) return
+    tails.set(entry.ref, { path: entry.path, offset: fromStart ? 0 : entry.size, rest: "", state: initialTail(entry.summary), ...(cwdOf(entry) !== undefined ? { cwd: cwdOf(entry) } : {}) })
+  }
+
+  const existing = (target: string) => {
+    try {
+      return statSync(target).isFile()
+    } catch {
+      return false
+    }
+  }
+
+  const scanReferences = (ref: string) => {
+    scans = scans
+      .then(async () => {
+        const target = host
+        const tail = tails.get(ref)
+        if (!target || !tail?.cwd || !nodeOfSession(target.map(), ref)?.agent) return
+        const info = await stat(tail.path).catch(() => undefined)
+        if (!info) return
+        if (scannedAt.get(ref) !== info.mtimeMs) {
+          recognitions.set(ref, recognize(mentionsOf(parseLines(await readText(tail.path, 0)), tail.cwd), existing))
+          scannedAt.set(ref, info.mtimeMs)
+        }
+        const recognition = recognitions.get(ref)
+        const event = recognition && recognitionEvent(target.map(), ref, recognition)
+        if (event) emit([event])
+      })
+      .catch((error) => log(`claude-code: references of ${ref}: ${String(error)}`))
+  }
+
+  const importEntry = async (target: Host, entry: Entry, home?: string, explicit = false) => {
+    const map = target.map()
+    if (home !== undefined && !(home in map.nodes)) throw new Error(`the destination node "${home}" no longer exists`)
+    if (!explicit && !followed(map, followHint(entry, map))) return false
+    const cwd = cwdOf(entry)
+    const known = nodeOfSession(map, entry.ref)?.agent !== undefined
+    const grouping = cwd !== undefined ? projectGroup(map, cwd) : undefined
+    const placement = placeSession(map, hintOf(entry, map), known ? undefined : isRunning(entry), claudeCodeName, home, explicit)
+    const creates = grouping !== undefined && placement.actions.some((action) => action.type === "createNode" && action.folder === grouping.group.key)
+    for (const action of [...placement.actions, ...(creates ? grouping!.renames : [])]) await target.act(action)
+    emit(placement.events)
+    if (!known && nodeOfSession(target.map(), entry.ref)?.agent) {
+      follow(entry)
+      if (entry.summary.tokens) emit([{ type: "agentContextChanged", agentRef: entry.ref, contextUsed: contextOf(entry.summary.tokens, config.contextWindow) }])
+      scanReferences(entry.ref)
+    }
+    emit(adoptChildren(target.map(), entry.ref))
+    return true
+  }
+
+  const family = (entry: Entry): Entry[] => [entry, ...childrenOf(entry.ref).flatMap(family)]
+
+  const setState = (ref: string, state: AgentState) => {
+    const target = host
+    const agent = target ? nodeOfSession(target.map(), ref)?.agent : undefined
+    if (!target || !agent) return
+    const current = agent.state === "waiting_user" ? "working" : agent.state
+    if (current === state) return
+    emit([{ type: "agentStateChanged", agentRef: ref, state }, ...touched(target.map(), ref, now())])
+    if (state === "idle") scanReferences(ref)
+  }
+
+  const readRegistry = async () => {
+    const names = await readdir(sessionsDir).catch(() => [] as string[])
+    const found: Line[] = []
+    for (const name of names) if (name.endsWith(".json")) found.push(await Bun.file(join(sessionsDir, name)).json().catch(() => ({})))
+    registry = registryOf(found, alive)
+  }
+
+  const syncStates = () => {
+    const target = host
+    if (!target) return
+    for (const node of Object.values(target.map().nodes)) {
+      const agent = node.agent
+      if (agent?.provider !== claudeCodeName || runs.has(agent.ref)) continue
+      const entry = entries.get(agent.ref)
+      if (entry && entry.parent === undefined) setState(agent.ref, stateOf(entry))
+    }
+  }
+
+  const titled = async (target: Host, ref: string, title: string) => {
+    const node = nodeOfSession(target.map(), ref)
+    if (node && followsTitle(node, ref) && node.title !== title) await target.act({ type: "editTitle", id: node.id, title })
+  }
+
+  const consumeMapText = (ref: string, events: ProviderEvent[]) =>
+    events.filter((event) => {
+      if (event.type !== "userSaid") return true
+      const pending = mapTexts.get(ref) ?? []
+      const at = pending.indexOf(event.text)
+      if (at < 0) return true
+      mapTexts.set(ref, pending.filter((_, index) => index !== at))
+      return false
+    })
+
+  const readTail = async (ref: string) => {
+    const target = host
+    const tail = tails.get(ref)
+    if (!target || !tail) return
+    if (!nodeOfSession(target.map(), ref)?.agent) {
+      tails.delete(ref)
+      return
+    }
+    const info = await stat(tail.path).catch(() => undefined)
+    if (!info || info.size === tail.offset) return
+    const offset = info.size < tail.offset ? 0 : tail.offset
+    const text = tail.rest + (await readText(tail.path, offset, info.size))
+    const cut = text.lastIndexOf("\n")
+    const result = translateLines(tail.state, ref, parseLines(cut < 0 ? "" : text.slice(0, cut)), config.contextWindow)
+    tails.set(ref, { ...tail, offset: info.size, rest: cut < 0 ? text : text.slice(cut + 1), state: result.state })
+    emit(consumeMapText(ref, result.events))
+    if (result.title !== undefined) await titled(target, ref, result.title)
+    if (result.ended && !runs.has(ref)) scanReferences(ref)
+  }
+
+  const onFile = async (relative: string) => {
+    const target = host
+    if (!target || closed) return
+    const parts = relative.split("/")
+    const main = parts.length === 2 && parts[1]!.endsWith(".jsonl") ? parts[1]!.slice(0, -6) : undefined
+    const agent = parts.length === 4 && parts[2] === "subagents" ? parts[3]!.match(/^agent-(.+?)\.(jsonl|meta\.json)$/) : null
+    const ref = main ?? (agent ? subagentRef(parts[1]!, agent[1]!) : undefined)
+    if (ref === undefined) return
+    const path = main !== undefined ? join(projects, relative) : join(projects, parts[0]!, parts[1]!, "subagents", `agent-${agent![1]}.jsonl`)
+    const known = entries.get(ref)
+    if (known && cwdOf(known) !== undefined && !tails.has(ref) && !followed(target.map(), followHint(known, target.map()))) return
+    const entry = await refresh(ref, path, main === undefined ? parts[1] : undefined)
+    if (!entry) return
+    if (tails.has(ref)) {
+      if (tails.get(ref)!.path !== path) tails.set(ref, { ...tails.get(ref)!, path })
+      await readTail(ref)
+      if (entry.parent !== undefined) setState(ref, stateOf(entry))
+      return
+    }
+    if (entry.parent !== undefined && !entries.has(entry.parent)) await refresh(entry.parent, join(projects, parts[0]!, `${entry.parent}.jsonl`))
+    await importEntry(target, entry)
+  }
+
+  const onRegistry = async () => {
+    if (!host || closed) return
+    await readRegistry()
+    syncStates()
+  }
+
+  const startWatching = () => {
+    if (config.watch === false || watchers.length > 0) return
+    try {
+      watchers.push(watch(projects, { recursive: true }, (_, name) => name && void queue(() => onFile(String(name)))))
+    } catch (error) {
+      log(`claude-code: could not watch ${projects}: ${String(error)}`)
+    }
+    try {
+      watchers.push(watch(sessionsDir, () => void queue(onRegistry)))
+    } catch (error) {
+      log(`claude-code: could not watch ${sessionsDir}: ${String(error)}`)
+    }
+  }
+
+  const endInput = (run: Run) => {
+    if (run.ended) return
+    run.ended = true
+    run.proc.end()
+  }
+
+  const finishTurn = (run: Run) => {
+    run.busy = false
+    setState(run.ref, "idle")
+    if (run.stream.background === 0) endInput(run)
+  }
+
+  const launch = (ref: string, cwd: string, args: string[], model?: string): Run => {
+    const proc = spawn([...controlArgs, ...args], cwd)
+    const run: Run = { proc, ref, stream: initialStream(), busy: true, ended: false, ...(model !== undefined ? { model } : {}) }
+    runs.set(ref, run)
+    void (async () => {
+      for await (const raw of proc.lines) {
+        let message: Line
+        try {
+          message = JSON.parse(raw)
+        } catch {
+          continue
+        }
+        const translated = translateStream(run.stream, ref, message)
+        run.stream = translated.state
+        if (!run.busy && (message.type === "assistant" || message.type === "stream_event")) {
+          run.busy = true
+          setState(ref, "working")
+        }
+        emit(translated.events)
+        if (message.type === "result") {
+          if (message.is_error === true && message.terminal_reason !== "aborted_streaming")
+            emit([{ type: "agentActivity", agentRef: ref, activity: `turn failed: ${String(message.result ?? message.terminal_reason ?? message.subtype ?? "error")}` }])
+          void queue(() => readTail(ref))
+            .catch(() => undefined)
+            .then(() => finishTurn(run))
+        }
+        if (message.type === "system" && message.subtype === "background_tasks_changed" && run.stream.background === 0 && !run.busy) endInput(run)
+      }
+    })()
+      .catch((error) => log(`claude-code: process of ${ref}: ${String(error)}`))
+      .finally(async () => {
+        await proc.exited.catch(() => undefined)
+        if (runs.get(ref) !== run) return
+        runs.delete(ref)
+        await queue(() => readTail(ref)).catch(() => undefined)
+        if (run.busy) setState(ref, "idle")
+      })
+    return run
+  }
+
+  const markHuman = (ref: string) => {
+    humans.add(ref)
+    const harness = host ? nodeOfSession(host.map(), ref)?.agent?.harness : undefined
+    if (harness && !harness.interaction?.human) emit([{ type: "agentHarnessChanged", agentRef: ref, harness: { ...harness, interaction: { ...harness.interaction, human: true } } }])
+  }
+
+  const expect = (ref: string, text: string) => mapTexts.set(ref, [...(mapTexts.get(ref) ?? []).slice(-20), text])
+
+  const sessionCwd = async (ref: string) => {
+    const entry = entries.get(ref) ?? (await scan(true), entries.get(ref))
+    const cwd = (entry && cwdOf(entry)) ?? tails.get(ref)?.cwd
+    if (cwd === undefined) throw new Error(`session not found in Claude Code: ${ref}`)
+    if (!existsSync(cwd)) throw new Error(`the session's folder no longer exists in the harness: ${cwd}`)
+    return cwd
+  }
+
+  const refuseElsewhere = (ref: string, action: string) => {
+    if (splitRef(ref).agent !== undefined) throw new Error(`the Claude Code subagent ${ref} does not accept ${action}; talk to the owning session`)
+    const other = otherProcess(ref)
+    if (other) throw new Error(`session ${ref} is open in another Claude Code process (pid ${other.pid}${other.via ? `, ${other.via}` : ""}); the map only ${action} sessions it runs itself or that are not open elsewhere`)
+  }
+
+  const scanModels = async (): Promise<ModelInfo[]> => {
+    if (models && now() - models.at < modelsMs) return models.list
+    const proc = spawn(streamArgs, tmpdir())
+    proc.write(JSON.stringify({ type: "control_request", request_id: "models", request: { subtype: "initialize" } }))
+    const timer = setTimeout(() => proc.kill(), 30_000)
+    try {
+      for await (const raw of proc.lines) {
+        const message = (() => {
+          try {
+            return JSON.parse(raw)
+          } catch {
+            return undefined
+          }
+        })()
+        if (message?.type === "control_response" && message.response?.request_id === "models") {
+          const list = claudeModels(message.response.response)
+          models = { at: now(), list }
+          return list
+        }
+      }
+      throw new Error("Claude Code did not return the model list")
+    } finally {
+      clearTimeout(timer)
+      proc.kill()
+    }
+  }
+
+  const groupList = async () => {
+    await scan()
+    return [...new Map(mains().map((entry) => [cwdOf(entry)!, projectFacts(cwdOf(entry)!)])).values()]
+  }
+
+  return {
+    subscribe: (listener) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    start: async (request, model, groupKey, reasoning, folder) => {
+      const group = folder ?? groupKey
+      if (group === undefined || !existsSync(group)) throw new Error(`the group's folder does not exist: ${group ?? "(none)"}`)
+      const ref = randomUUID()
+      humans.add(ref)
+      expect(ref, request)
+      tails.set(ref, { path: join(projects, projectDir(group), `${ref}.jsonl`), offset: 0, rest: "", state: initialTail(model ? { model } : {}), cwd: group })
+      emit([
+        {
+          type: "agentStarted",
+          agentRef: ref,
+          harness: { group: projectFacts(group), folder: group, lastActivity: now(), interaction: { human: true } },
+          title: request,
+          provider: claudeCodeName,
+          model: model ?? "default",
+          ...(reasoning !== undefined ? { reasoning } : {}),
+        },
+      ])
+      const run = launch(ref, group, ["--session-id", ref, ...modelArgs(model, reasoning)], model)
+      run.proc.write(userLine(request))
+      return ref
+    },
+    send: async (ref, text, selection?: ModelSelection) => {
+      refuseElsewhere(ref, "sends messages to")
+      const current = runs.get(ref)
+      if (current && !current.ended) {
+        if (selection && selection.model !== current.model) {
+          current.proc.write(JSON.stringify({ type: "control_request", request_id: randomUUID(), request: { subtype: "set_model", model: selection.model } }))
+          current.model = selection.model
+        }
+        expect(ref, text)
+        current.proc.write(userLine(text))
+        if (!current.busy) {
+          current.busy = true
+          setState(ref, "working")
+        }
+      } else {
+        const cwd = await sessionCwd(ref)
+        expect(ref, text)
+        const run = launch(ref, cwd, ["--resume", ref, ...modelArgs(selection?.model, selection?.reasoning)], selection?.model)
+        run.proc.write(userLine(text))
+        setState(ref, "working")
+      }
+      markHuman(ref)
+    },
+    models: scanModels,
+    reply: async (ref, requestId, kind, answer) => {
+      const run = runs.get(ref)
+      const request = run?.stream.requests[requestId]
+      if (!run || !request) throw new Error(`unknown or already closed request: ${requestId}`)
+      const { [requestId]: _, ...requests } = run.stream.requests
+      run.stream = { ...run.stream, requests }
+      run.proc.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: requestId, response: permissionReply(request, kind, answer) } }))
+      emit([{ type: "agentRequestClosed", agentRef: ref, requestId }, ...(Object.keys(requests).length === 0 ? [{ type: "agentStateChanged" as const, agentRef: ref, state: "working" as const }] : [])])
+    },
+    interrupt: async (ref) => {
+      refuseElsewhere(ref, "interrupts")
+      const run = runs.get(ref)
+      if (run && !run.ended) run.proc.write(JSON.stringify({ type: "control_request", request_id: randomUUID(), request: { subtype: "interrupt" } }))
+    },
+    stop: async (ref) => {
+      runs.get(ref)?.proc.kill()
+    },
+    load: async (ref, limit) => {
+      await scan()
+      const entry = entries.get(ref) ?? (await scan(true), entries.get(ref))
+      const path = entry?.path ?? tails.get(ref)?.path
+      if (!path) throw new Error(`session not found in Claude Code: ${ref}`)
+      const all = historyOf(parseLines(await readText(path, 0)))
+      const requests = runs.get(ref)?.stream.requests ?? {}
+      const asked: HarnessMessage[] = Object.entries(requests).map(([id, request]) => ({
+        from: "agent",
+        text: request.tool === "AskUserQuestion" ? "pending question" : `waiting for permission: ${request.tool}`,
+        request: { id, kind: request.tool === "AskUserQuestion" ? "question" : "permission" },
+      }))
+      return { messages: [...all.slice(-limit), ...asked], more: all.length > limit }
+    },
+    groups: groupList,
+    locate: async (asked) => {
+      const folder = cleanFolder(asked)
+      if (!folder.startsWith("/")) throw new Error(`write the absolute path of the folder (starts with /): ${asked}`)
+      if (!existsSync(folder) || !statSync(folder).isDirectory()) throw new Error(`the folder ${folder} does not exist (or is not a folder)`)
+      return { folder, group: projectFacts(folder) }
+    },
+    catalog: async (request) => {
+      await scan()
+      await readRegistry()
+      const map = host?.map()
+      const items = [...entries.values()].flatMap((entry): CatalogItem[] => {
+        const cwd = cwdOf(entry)
+        if (cwd === undefined) return []
+        const via = viaOf(entry)
+        const human = humans.has(entry.ref) || via === "cli"
+        return [
+          {
+            ref: entry.ref,
+            title: entry.description ?? entry.summary.title ?? entry.ref,
+            group: map ? projectGroup(map, cwd).group : projectFacts(cwd),
+            ...(entry.parent !== undefined ? { parent: entry.parent } : {}),
+            state: stateOf(entry),
+            lastActivity: entry.summary.updated ?? entry.mtimeMs,
+            ...(human ? { interaction: { human: true } } : {}),
+            ...(via !== undefined ? { via } : {}),
+            ...(fromOpenCode(entry) ? { hidden: true } : {}),
+          },
+        ]
+      })
+      return catalogPage(items, request, await groupList())
+    },
+    adopt: (target, adoption) =>
+      queue(async () => {
+        await scan(true)
+        await readRegistry()
+        const chosen =
+          "session" in adoption
+            ? (() => {
+                const entry = entries.get(adoption.session)
+                if (!entry || cwdOf(entry) === undefined) throw new Error(`session not found in Claude Code: ${adoption.session}`)
+                return family(entry)
+              })()
+            : mains()
+                .filter((entry) => cwdOf(entry) === adoption.group && !fromOpenCode(entry))
+                .flatMap(family)
+        if (!(adoption.under in target.map().nodes)) throw new Error(`the destination node "${adoption.under}" no longer exists`)
+        if ("group" in adoption && chosen.length === 0) throw new Error(`group has no sessions in the harness: ${adoption.group}`)
+        const first = chosen[0]!
+        const ownerPlaced = first.parent !== undefined && nodeOfSession(target.map(), first.parent) !== undefined
+        if (!("session" in adoption && ownerPlaced)) {
+          const { group, renames } = projectGroup(target.map(), cwdOf(first)!)
+          const placed = groupPlacement(target.map(), group, adoption.under, "group" in adoption)
+          const creates = placed.some((action) => action.type === "createNode")
+          for (const action of [...placed, ...(creates ? renames : [])]) await target.act(action)
+        }
+        for (const entry of chosen) await importEntry(target, entry, "session" in adoption && entry.ref === adoption.session ? adoption.under : undefined, true)
+      }),
+    check: (target) =>
+      queue(async () => {
+        await scan(true)
+        await readRegistry()
+        const fixed = unreported
+        unreported = []
+        const ordered = [...mains(), ...[...entries.values()].filter((entry) => entry.parent !== undefined)]
+        for (const entry of ordered) {
+          const before = target.map()
+          if (!followed(before, followHint(entry, before))) continue
+          await importEntry(target, entry)
+          fixed.push(...describeFixes(before, target.map()).filter((fix) => !fixed.includes(fix)))
+        }
+        syncStates()
+        for (const node of Object.values(target.map().nodes)) if (node.agent?.provider === claudeCodeName && entries.has(node.agent.ref)) scanReferences(node.agent.ref)
+        await scans
+        const missing = Object.values(target.map().nodes).filter((node) => node.agent?.provider === claudeCodeName && !entries.has(node.agent.ref) && !runs.has(node.agent.ref))
+        const unowned = unownedSessions(
+          target.map(),
+          mains()
+            .filter((entry) => !fromOpenCode(entry))
+            .map((entry) => ({ hint: hintOf(entry, target.map()), ...(entry.summary.created !== undefined ? { createdAt: entry.summary.created } : {}) })),
+          claudeCodeName,
+          now(),
+        )
+        return {
+          fixed,
+          issues: missing.map((node) => `the node "${node.title}" points to session ${node.agent!.ref}, which does not exist in Claude Code; stop following it or move the link to another session`),
+          ...(unowned.length > 0 ? { unowned } : {}),
+        }
+      }),
+    observe: async (target, options) => {
+      host = target
+      startWatching()
+      let counts = { groups: 0, sessions: 0, running: 0 }
+      await queue(async () => {
+        await scan(true)
+        await readRegistry()
+        const imported: Entry[] = []
+        const ordered = [...mains(), ...[...entries.values()].filter((entry) => entry.parent !== undefined)]
+        for (const entry of ordered) {
+          const before = target.map()
+          const wanted = options.importDays === undefined ? followed(before, followHint(entry, before)) : !fromOpenCode(entry) && (entry.summary.updated ?? entry.mtimeMs) >= now() - options.importDays * 86_400_000
+          if (!wanted) continue
+          await importEntry(target, entry, undefined, options.importDays !== undefined)
+          follow(entry)
+          unreported.push(...describeFixes(before, target.map()).filter((fix) => !unreported.includes(fix)))
+          imported.push(entry)
+        }
+        syncStates()
+        for (const node of Object.values(target.map().nodes))
+          if (node.agent?.provider === claudeCodeName && !entries.has(node.agent.ref) && (node.agent.state === "working" || node.agent.state === "waiting_user"))
+            emit([{ type: "agentStateChanged", agentRef: node.agent.ref, state: "idle" }])
+        counts = {
+          groups: new Set(imported.map((entry) => cwdOf(entry))).size,
+          sessions: imported.length,
+          running: imported.filter(isRunning).length,
+        }
+      })
+      return { ...counts, calls: [`read ${projects}`, `read ${sessionsDir}`] }
+    },
+    close: () => {
+      closed = true
+      watchers.forEach((watcher) => watcher.close())
+      runs.forEach((run) => run.proc.kill())
+    },
+  }
+}
