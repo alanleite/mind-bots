@@ -9,13 +9,18 @@ import { maxAudioBytes, queueFull, release, transcribe, transcribeConfig, voiceP
 import { indexHtml, script } from "./dist/assets"
 import { help, readOptions } from "./options"
 import { withLang } from "../front/src/i18n"
-import { plan, setup, skipped, voiceDir } from "./voice"
+import { checkEngine, engineProblem, plan, setup, skipped, voiceDir } from "./voice"
 
 const version = "0.1.1"
 
 const fail: (message: string) => never = (message) => {
   console.error(`error: ${message}`)
   process.exit(1)
+}
+
+if (process.argv[2] === "__check-engine") {
+  console.log(JSON.stringify({ problem: await engineProblem(process.argv[3]!) }))
+  process.exit(0)
 }
 
 const reading = readOptions(process.argv.slice(2), homedir(), process.env)
@@ -59,7 +64,15 @@ const booted = await boot({
     console.log(`mind-bots ${version}: editor at http://${host}:${port} (providers ${info.names.join(", ")}${readOnly ? ", read-only" : control ? ", control" : ""}, voice dictation ${voiceProblem(voice) ? "off" : "on"}, data in ${data}, ${info.loaded ? "map restored" : "new map"})`)
   },
 })
-if (!voiceProblem(voice)) void warm(voice).then((failure) => failure && console.error(failure))
+if (!voiceProblem(voice)) {
+  const asked = Date.now()
+  void checkEngine(voiceDir(data), () => undefined)
+    .then((problem) => problem ?? warm(voice))
+    .then((failure) => {
+      if (failure) console.error(failure)
+      else if (Date.now() - asked > 3000) console.log(`voice engine ready after ${Math.round((Date.now() - asked) / 1000)}s`)
+    })
+}
 const coreHttp = new URL(`http://127.0.0.1:${corePort}`)
 
 type Link = { upstream: WebSocket | null; queue: string[] }

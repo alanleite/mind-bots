@@ -24,6 +24,10 @@ npm downloads the program for your system (40 to 55 MB, installed as an optional
 
 The microphone only works on `localhost`/`127.0.0.1` or over HTTPS (for example behind a reverse proxy). From another device by plain `http://<address>` the browser blocks recording.
 
+If npm skipped the binary package (for example `--omit=optional`, or an npx cache made while it was not yet available), the launcher fetches the exact same version once from the npm registry, checks its sha512 integrity and keeps it in the user cache folder (`~/Library/Caches/mind-bots` on macOS, `~/.cache/mind-bots` on Linux).
+
+The first voice check after a download compiles GPU kernels once on macOS and can take about 20 seconds or more; `mind-bots setup` shows that it is still working.
+
 Install once: `npm install -g mind-bots`, then `mind-bots`.
 
 Source and docs: https://github.com/alanleite/mind-bots. MIT license.

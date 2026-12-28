@@ -1,3 +1,4 @@
+import { dlopen, FFIType, ptr } from "bun:ffi"
 import { existsSync } from "node:fs"
 import { mkdtemp, rm } from "node:fs/promises"
 import { availableParallelism, tmpdir } from "node:os"
@@ -108,6 +109,38 @@ const run = async (command: string[]): Promise<{ code: number; stdout: string; s
   return { code, stdout, stderr }
 }
 
+const mute = (): (() => void) => {
+  if (process.platform === "win32") return () => undefined
+  let libc
+  try {
+    libc = dlopen(process.platform === "darwin" ? "libSystem.B.dylib" : "libc.so.6", {
+      dup: { args: [FFIType.i32], returns: FFIType.i32 },
+      dup2: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
+      open: { args: [FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
+      close: { args: [FFIType.i32], returns: FFIType.i32 },
+    })
+  } catch {
+    return () => undefined
+  }
+  const saved = libc.symbols.dup(2)
+  const sink = libc.symbols.open(ptr(Buffer.from("/dev/null\0")), 1)
+  libc.symbols.dup2(sink, 2)
+  return () => {
+    libc.symbols.dup2(saved, 2)
+    libc.symbols.close(sink)
+    libc.symbols.close(saved)
+  }
+}
+
+const quietly = <T>(run: () => T): T => {
+  const restore = mute()
+  try {
+    return run()
+  } finally {
+    restore()
+  }
+}
+
 let queue: Promise<unknown> = Promise.resolve()
 let queued = 0
 let loaded: { key: string; addon: Promise<Addon> } | null = null
@@ -118,9 +151,10 @@ const load = (config: TranscribeConfig): Promise<Addon> => {
   const key = `${config.engine!.path}\n${config.model}`
   if (loaded?.key === key) return loaded.addon
   const addon = Promise.resolve().then((): Addon => {
-    const module = { exports: {} as { WhisperContext: new (options: object) => Addon } }
+    const module = { exports: {} as { WhisperContext: (new (options: object) => Addon) & { toggleNativeLog?: (enable: boolean) => void } } }
     process.dlopen(module, config.engine!.path)
-    return new module.exports.WhisperContext({ filePath: config.model, useGpu: true })
+    module.exports.WhisperContext.toggleNativeLog?.(false)
+    return quietly(() => new module.exports.WhisperContext({ filePath: config.model, useGpu: true }))
   })
   loaded = { key, addon }
   addon.then(
@@ -148,7 +182,17 @@ export const warm = async (config: TranscribeConfig): Promise<string | null> => 
 export const release = async (): Promise<void> => {
   const current = loaded
   loaded = null
-  await current?.addon.then((addon) => addon.release(), () => undefined)
+  await current?.addon.then(
+    async (addon) => {
+      const restore = mute()
+      try {
+        await addon.release()
+      } finally {
+        restore()
+      }
+    },
+    () => undefined,
+  )
 }
 
 export const transcribe = (audio: Uint8Array, config: TranscribeConfig, signal?: AbortSignal): Promise<Transcription> => {
