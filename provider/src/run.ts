@@ -39,7 +39,7 @@ export const makeProvider = (kind: string, options: { observe?: boolean; prefix?
       contextWindow: Number(process.env.MV_CONTEXT_WINDOW ?? 1_000_000),
       ...(options.attachments !== undefined ? { attachments: join(options.attachments, codexName) } : {}),
     })
-  if (kind !== "opencode") throw new Error("usage: bun run <demo>.ts sim|opencode [request]")
+  if (kind !== "opencode") throw new Error(`unknown provider ${kind}: use sim, opencode, claude-code or codex`)
   const baseUrl = process.env.MV_OPENCODE_URL
   if (!baseUrl) throw new Error("set MV_OPENCODE_URL (and MV_OPENCODE_PASSWORD)")
   if (options.observe)

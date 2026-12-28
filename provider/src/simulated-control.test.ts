@@ -371,7 +371,7 @@ test("simulated: an imported session receives what was cited in the text; what o
   await until(border, (state) => (state.map.nodes["agent:existing-conversation"]!.references?.length ?? 0) === 2)
   expect(border.state().map.nodes["agent:existing-conversation"]!.references).toEqual([
     { kind: "file", title: "docs/architecture.md", target: "/simulated/demo-project/docs/architecture.md", origin: "harness" },
-    { kind: "link", title: "bun.sh/docs", target: "https://bun.sh/docs", origin: "harness" },
+    { kind: "link", title: "nodejs.org/docs", target: "https://nodejs.org/docs", origin: "harness" },
   ])
 })
 
@@ -382,7 +382,7 @@ test("simulated: a link and a file cited in a new turn enter at the end of the t
   await border.act({ type: "importSession", provider: "simulated", ref: "existing-conversation" })
   await until(border, () => targets().length === 2)
   await border.act({ type: "addReference", id, reference: { kind: "link", title: "do User", target: "https://user.dev" } })
-  await border.act({ type: "removeReference", id, index: targets().indexOf("https://bun.sh/docs") })
+  await border.act({ type: "removeReference", id, index: targets().indexOf("https://nodejs.org/docs") })
   await border.act({ type: "sendMessage", id, text: "run the health test" })
   await until(border, (state) => state.map.nodes[id]!.agent!.state === "idle" && border.conversation(id).at(-1)?.text === "Command run: the service answered.")
   await border.act({ type: "sendMessage", id, text: "keep https://new.dev/guide" })
@@ -391,7 +391,7 @@ test("simulated: a link and a file cited in a new turn enter at the end of the t
   await until(border, () => targets().includes("/simulated/demo-project/notes/summary.md"))
   await border.check()
   expect(targets()).toEqual(["/simulated/demo-project/docs/architecture.md", "https://user.dev", "https://new.dev/guide", "/simulated/demo-project/notes/summary.md"])
-  expect(border.state().map.nodes[id]!.dismissedReferences).toEqual(["https://bun.sh/docs"])
+  expect(border.state().map.nodes[id]!.dismissedReferences).toEqual(["https://nodejs.org/docs"])
 })
 
 test("simulated: dragging a session under a node of another folder only changes the place; the session's folder only changes by the request to the harness", async () => {
@@ -661,7 +661,7 @@ test("simulated: the answer arrives streaming before the complete message, and t
     "subagent: web researching",
     "session: delegating draft",
     "subagent: writing drafting",
-    "subagent: web bun.sh/docs",
+    "subagent: web nodejs.org/docs",
     "subagent: file notes/draft.md",
     "session: waiting waiting for an answer",
   ])

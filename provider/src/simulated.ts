@@ -74,7 +74,7 @@ export const firstTurn = (root: AgentRef, request: string, model: string, harnes
     { delayMs: 300, events: [activity(root, "planning", "thinking"), said(root, `I will research and draft: ${request}`), context(root, 0.1), tasks(root, ["done", "in_progress", "pending", "pending"])] },
     { delayMs: 200, events: [activity(root, "research", "delegating"), subagent(a, root, "research"), working(a), activity(a, "researching", "web"), context(a, 0.1)] },
     { delayMs: 100, events: [activity(root, "draft", "delegating"), subagent(b, root, "draft"), working(b), activity(b, "drafting", "writing"), context(b, 0.05)] },
-    { delayMs: 400, events: [activity(a, "bun.sh/docs", "web"), context(a, 0.35)] },
+    { delayMs: 400, events: [activity(a, "nodejs.org/docs", "web"), context(a, 0.35)] },
     { delayMs: 300, events: [activity(b, "notes/draft.md", "file"), context(b, 0.3)] },
     {
       delayMs: 200,
@@ -125,10 +125,10 @@ const demoDirectory = "/simulated/demo-project"
 export const toolsTurn = (root: AgentRef): Step[] => {
   const calls = [
     {
-      activity: "bun test",
+      activity: "npm test",
       kind: "command" as const,
-      call: { id: `${root}.t1`, kind: "command" as const, name: "bash", input: { command: "cd front\nbun test\nbun run build", description: "Run the front tests and build" } },
-      end: { output: "bun test v1.4.5\n\n 42 pass\n 0 fail\nRan 42 tests across 6 files. [310.00ms]\n\nBundled 118 modules in 64ms\n  main.js  412.50 KB", exit: 0 },
+      call: { id: `${root}.t1`, kind: "command" as const, name: "bash", input: { command: "cd front\nnpm test\nnpm run build", description: "Run the front tests and build" } },
+      end: { output: "> app@1.0.0 test\n> node --test\n\n 42 pass\n 0 fail\nRan 42 tests across 6 files. [310.00ms]\n\nBuilt 118 modules in 64ms\n  main.js  412.50 KB", exit: 0 },
     },
     {
       activity: "cat config/missing.json",
@@ -149,10 +149,10 @@ export const toolsTurn = (root: AgentRef): Step[] => {
       end: { output: `${demoDirectory}/src/server.ts:12: // TODO: validate the port\n${demoDirectory}/src/routes.ts:40: // TODO: paginate` },
     },
     {
-      activity: "bun.sh/docs/test/writing",
+      activity: "nodejs.org/api/test.html",
       kind: "web" as const,
-      call: { id: `${root}.t5`, kind: "web" as const, name: "webfetch", input: { url: "https://bun.sh/docs/test/writing" } },
-      end: { output: "# Writing tests\n\nDefine tests with a Jest-like API imported from the built-in bun:test module." },
+      call: { id: `${root}.t5`, kind: "web" as const, name: "webfetch", input: { url: "https://nodejs.org/api/test.html" } },
+      end: { output: "# Writing tests\n\nDefine tests with a Jest-like API imported from the built-in node:test module." },
     },
     {
       activity: "subagent",
@@ -261,7 +261,7 @@ export const existingSessions: ExistingSession[] = [
     interaction: { human: true, userMessages: 30, lastUserMessageAt: 0 },
     tools: ["write src/app.ts", "curl -s http://localhost:3000/api"],
     history: Array.from({ length: 30 }, (_, index): Message[] => [
-      { from: "user", text: [`question ${index + 1}`, "question 1: follow https://bun.sh/docs"][index === 0 ? 1 : 0]! },
+      { from: "user", text: [`question ${index + 1}`, "question 1: follow https://nodejs.org/docs"][index === 0 ? 1 : 0]! },
       { from: "agent", text: [`answer ${index + 1}`, "answer 2: the architecture is in `docs/architecture.md`.", "answer 3: run\n```\ncurl http://localhost:3000/api\n```"][index === 1 ? 1 : index === 2 ? 2 : 0]! },
     ]).flat(),
   },

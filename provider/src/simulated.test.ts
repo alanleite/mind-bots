@@ -173,12 +173,12 @@ test("'tools ' and 'ferramentas ' run the variety turn: every kind of call, one 
       ["other", "mcp__browser__take_screenshot", "done"],
     ])
     const [shell, failing, read, grep, web, task, mcp] = [...final.values()]
-    expect(shell).toMatchObject({ summary: "cd front bun test bun run build", detail: "cd front\nbun test\nbun run build", description: "Run the front tests and build", exit: 0 })
+    expect(shell).toMatchObject({ summary: "cd front npm test npm run build", detail: "cd front\nnpm test\nnpm run build", description: "Run the front tests and build", exit: 0 })
     expect(shell!.output).toContain("42 pass")
     expect(failing).toMatchObject({ exit: 1, output: "cat: config/missing.json: No such file or directory" })
     expect(read!.summary).toBe("/simulated/demo-project/src/main.ts")
     expect(grep!.summary).toBe("TODO · /simulated/demo-project/src")
-    expect(web!.summary).toBe("https://bun.sh/docs/test/writing")
+    expect(web!.summary).toBe("https://nodejs.org/api/test.html")
     expect(task!.summary).toBe("Check the changelog for breaking changes")
     expect(mcp!.summary).toBe("browser · take_screenshot")
     expect(events.at(-1)).toEqual({ type: "agentStateChanged", agentRef: root, state: "idle" })
