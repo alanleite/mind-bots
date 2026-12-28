@@ -5,7 +5,7 @@ import { activityLine, busyElsewhere, contextLabel, usualModel, keyTitle, roleLa
 import { attachmentsView, createPicker, createViewer, readClipboard } from "./attachments"
 import { createDictation, insertText } from "./voice"
 import { markdownClick, markdownCss, renderMarkdown } from "./markdown"
-import { clampPanel, fullPanel, glideMs, panelKey, panelStep, preferredPanel, shownPanel } from "./panel"
+import { clampPanel, fullPanel, glideMs, keyboardInset, panelKey, panelStep, preferredPanel, shownPanel } from "./panel"
 import { anchorOf, durationLabel, observeTurn, outputPreview, prependedCount, resolvePending, shiftAnchors, toolSummary, turnPlaces, type Seen, type Turn } from "./turns"
 import { injectStyle } from "./style"
 import { harnessLabel, offers } from "./catalog"
@@ -283,6 +283,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     if (!id) return
     folderEdit = { mode, id, value: folderNow(mode) ?? "" }
     factsSignature = ""
+    if (mode === "session") showSide(true)
     refresh()
     const input = (mode === "start" ? start : side).querySelector<HTMLInputElement>(".s-folder-input")
     input?.focus({ preventScroll: true })
@@ -540,7 +541,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
   chatPane.append(needs, history, chat, dock, start)
   new ResizeObserver(() => {
     const stick = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 48
-    chatPane.style.setProperty("--dock-h", `${dock.offsetHeight}px`)
+    body.style.setProperty("--dock-h", `${dock.offsetHeight}px`)
     if (stick) chat.scrollTop = chat.scrollHeight
   }).observe(dock)
   const refsPanel = createRefsPanel(tabs.panel("refs"), { dispatch: (action) => dispatch(action), say: (text, tone) => say(text, tone) })
@@ -596,7 +597,19 @@ export const createSessionModal = (deps: Deps): SessionModal => {
   sourcesSec.box.open = false
   sourcesSec.content.append(skillsSec.box, mcpSec.box)
   side.append(ctxCard, sessionSec.box, schedSec.box, tasksSec.box, subsSec.box, sourcesSec.box)
-  body.append(main, side)
+  side.id = "s-side"
+  const sideBar = el("button", "s-side-bar")
+  sideBar.type = "button"
+  sideBar.setAttribute("aria-controls", side.id)
+  sideBar.setAttribute("aria-expanded", "false")
+  const sideFolded = () => getComputedStyle(sideBar).display !== "none"
+  const showSide = (open: boolean) => {
+    body.classList.toggle("side-open", open)
+    sideBar.setAttribute("aria-expanded", String(open))
+  }
+  sideBar.addEventListener("click", () => showSide(!body.classList.contains("side-open")))
+  main.addEventListener("pointerdown", () => showSide(false))
+  body.append(sideBar, main, side)
   dialog.append(head, tabs.element, noticeEl, body, viewer.element)
   const grip = el("div", "s-grip")
   grip.tabIndex = 0
@@ -650,6 +663,12 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     if (shown) deps.onResize(now)
   }
   paintWidth()
+  const keyboard = () => {
+    const visible = window.visualViewport
+    backdrop.style.setProperty("--kb", `${visible ? keyboardInset(window.innerHeight, visible.height, visible.offsetTop) : 0}px`)
+  }
+  window.visualViewport?.addEventListener("resize", keyboard)
+  window.visualViewport?.addEventListener("scroll", keyboard)
   let gripDrag: number | null = null
   grip.addEventListener("pointerdown", (event) => {
     if (event.button !== 0 || fullPanel(window.innerWidth)) return
@@ -851,6 +870,9 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 48
     if (chat.scrollTop < 96) loadOlder()
   })
+  new ResizeObserver(() => {
+    if (atBottom && !chatPane.hidden) chat.scrollTop = chat.scrollHeight
+  }).observe(chat)
   chat.addEventListener(
     "load",
     () => {
@@ -1713,6 +1735,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
   const showSchedule = () => {
     schedSec.box.open = true
     side.hidden = false
+    showSide(true)
     schedSec.box.scrollIntoView({ block: "nearest" })
     schedSec.box.querySelector<HTMLElement>(".s-sched-actions button")?.focus({ preventScroll: true })
   }
@@ -1754,6 +1777,14 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     sourcesSec.box.hidden = !lists.shown()
     sourcesSec.sum.textContent = sourcesLine(skillsSec.box.hidden ? null : skillsSec.sum.textContent, mcpSec.box.hidden ? null : mcpSec.sum.textContent)
     side.hidden = !session.agent
+    sideBar.hidden = side.hidden
+    if (agent) {
+      const used = Math.round(agent.contextUsed * 100)
+      const models = listOf(agent.provider)
+      const summary = [used > 0 ? t("modal.sideContext", { n: used }) : null, modelLabel(models, agent.model), agent.reasoning ? levelLabel(agent.reasoning) : null].filter(Boolean).join(" · ")
+      sideBar.replaceChildren(el("span", "s-side-bar-title", t("modal.sectionSession")), el("span", "s-side-bar-sum", summary))
+      sideBar.setAttribute("aria-label", t("modal.sideDetails", { summary }))
+    }
     renderChip(session)
   }
 
@@ -1823,6 +1854,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
       startMenu.close()
       folderEdit = null
       groupNote = null
+      showSide(false)
       const narrow = window.matchMedia("(max-width: 760px)").matches
       tasksSec.box.open = !narrow
       subsSec.box.open = !narrow
@@ -2082,6 +2114,11 @@ export const createSessionModal = (deps: Deps): SessionModal => {
         back.focus({ preventScroll: true })
         return
       }
+      if (body.classList.contains("side-open") && sideFolded()) {
+        showSide(false)
+        sideBar.focus({ preventScroll: true })
+        return
+      }
       close()
     } else if (event.key === "Tab") {
       if (!menu.hidden || !kinds.hidden) closePopups()
@@ -2243,16 +2280,20 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     return true
   }
 
+  const editSchedule = () => {
+    showSide(true)
+    schedule.edit()
+  }
   scheduleButton.addEventListener("click", () => {
     setMenu(false)
-    schedule.edit()
+    editSchedule()
   })
   schedChip.addEventListener("click", showSchedule)
   const openSchedule = (id: string) => {
     if (current !== id) open(id)
     if (current !== id || !lastSession?.agent) return
     if (lastSession.schedule) showSchedule()
-    else schedule.edit()
+    else editSchedule()
   }
 
   return { open, openSchedule, close, current: () => current, holds: (node) => node instanceof Node && backdrop.contains(node), width, refresh, refused }

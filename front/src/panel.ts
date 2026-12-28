@@ -9,6 +9,8 @@ export const panelStep = 32
 export const panelKey = "mv-panel-width"
 export const glideMs = 550
 
+export const keyboardInset = (layoutHeight: number, visibleHeight: number, visibleTop: number): number => Math.max(0, Math.round(layoutHeight - visibleHeight - visibleTop))
+
 export const fullPanel = (screen: number): boolean => screen <= narrowScreen
 
 export const clampPanel = (width: number, screen: number): number =>

@@ -668,4 +668,6 @@ export const en = {
   "modal.toolNoOutput": "No output.",
   "modal.toolNoResult": "No result: the session stopped before this call reported back",
   "modal.nextTag": "next",
+  "modal.sideContext": "Context {n}%",
+  "modal.sideDetails": "Session details: {summary}",
 }

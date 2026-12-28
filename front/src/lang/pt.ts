@@ -670,4 +670,6 @@ export const pt: Record<keyof typeof en, string> = {
   "modal.toolNoOutput": "Sem saída.",
   "modal.toolNoResult": "Sem resultado: a sessão parou antes de esta chamada responder",
   "modal.nextTag": "próxima",
+  "modal.sideContext": "Contexto {n}%",
+  "modal.sideDetails": "Detalhes da sessão: {summary}",
 }

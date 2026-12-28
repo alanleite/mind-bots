@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { preferredPanel, shownPanel, centeredOn, clampPanel, easeInOut, fullPanel, minMap, minPanel, narrowScreen, storedPanel } from "./panel"
+import { preferredPanel, shownPanel, centeredOn, clampPanel, easeInOut, fullPanel, keyboardInset, minMap, minPanel, narrowScreen, storedPanel } from "./panel"
 
 test("panel width starts at half and stays between its minimum and the map minimum", () => {
   expect(storedPanel(null, 1600)).toBe(800)
@@ -41,4 +41,11 @@ test("the preferred width is kept whole and only the shown width respects the wi
   expect(shownPanel(preferred, 1000)).toBe(1000 - minMap)
   expect(shownPanel(preferred, 1600)).toBe(960)
   expect(preferredPanel(null)).toBeNull()
+})
+
+test("the on-screen keyboard inset is what the visible viewport leaves uncovered at the bottom, never negative", () => {
+  expect(keyboardInset(1024, 1024, 0)).toBe(0)
+  expect(keyboardInset(1024, 640, 0)).toBe(384)
+  expect(keyboardInset(1024, 640, 100)).toBe(284)
+  expect(keyboardInset(1024, 1030, 0)).toBe(0)
 })
