@@ -21,8 +21,10 @@ jobs:
         with:
           bun-version: 1.4.5
       - name: Install
-        run: bun install --frozen-lockfile
-        working-directory: front
+        run: |
+          set -euo pipefail
+          bun install --frozen-lockfile
+          (cd front && bun install --frozen-lockfile)
       - name: Test and type-check
         run: |
           set -euo pipefail
@@ -44,8 +46,10 @@ jobs:
         with:
           bun-version: 1.4.5
       - name: Install
-        run: bun install --frozen-lockfile
-        working-directory: front
+        run: |
+          set -euo pipefail
+          bun install --frozen-lockfile
+          (cd front && bun install --frozen-lockfile)
       - name: Check the tag matches the version in mind-bots/main.ts
         env:
           TAG: ${{ github.ref_name }}
@@ -56,17 +60,11 @@ jobs:
             echo "::error::tag $TAG does not match version $version in mind-bots/main.ts"
             exit 1
           fi
-      - name: Build both binaries
+      - name: Build the Node bundle
         working-directory: mind-bots
-        run: |
-          set -euo pipefail
-          mkdir -p ../out/bins
-          bun build.ts bun-darwin-arm64
-          cp dist/mind-bots ../out/bins/mind-bots-macos-arm64
-          bun build.ts bun-linux-x64
-          cp dist/mind-bots ../out/bins/mind-bots-linux-x64
+        run: bun build.ts
       - name: Pack
-        run: bun mind-bots/npm/pack.ts out/bins out/packages
+        run: bun mind-bots/npm/pack.ts mind-bots/dist/node out/packages
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packages
@@ -74,8 +72,39 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  publish:
+  verify:
     needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 20
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: packages
+      - name: Run the packed package on Node 20
+        run: |
+          set -euo pipefail
+          node --version
+          mkdir app
+          npm install --prefix app ./packages/mind-bots-*.tgz
+          app/node_modules/.bin/mind-bots --version
+          app/node_modules/.bin/mind-bots --help > /dev/null
+          app/node_modules/.bin/mind-bots --port 4599 --data "$RUNNER_TEMP/data" > "$RUNNER_TEMP/run.log" 2>&1 &
+          pid=$!
+          for _ in $(seq 1 30); do curl -fs http://127.0.0.1:4599/ > /dev/null && break; sleep 1; done
+          curl -fs http://127.0.0.1:4599/ | grep -q "<html"
+          kill "$pid"
+          cat "$RUNNER_TEMP/run.log"
+          test -s "$RUNNER_TEMP/data/map.db"
+
+  publish:
+    needs: [build, verify]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -95,12 +124,12 @@ jobs:
         with:
           name: packages
           path: packages
-      - name: Publish, platform packages first and mind-bots last
+      - name: Publish
         working-directory: packages
         run: |
           set -euo pipefail
           ls -l
-          for file in *-mind-bots-darwin-arm64-*.tgz *-mind-bots-linux-x64-*.tgz mind-bots-[0-9]*.tgz; do
+          for file in mind-bots-[0-9]*.tgz; do
             npm publish "$file" --provenance --access public --ignore-scripts 2>&1 | tee -a ../publish.log
           done
           if grep -qi "stag" ../publish.log; then

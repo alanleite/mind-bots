@@ -1,23 +1,22 @@
 import { expect, test } from "bun:test"
-import { mainManifest, platformManifest, systems, versionOf } from "./pack"
+import { bundleFiles, manifest, versionOf } from "./pack"
 
 test("the version comes from the constant in main.ts", () => {
   expect(versionOf(`const version = "1.2.3"\n`)).toBe("1.2.3")
   expect(() => versionOf("nothing")).toThrow()
 })
 
-test("a system package restricts os and cpu and carries only the binary", () => {
-  const linux = platformManifest(systems[1]!, "0.1.0")
-  expect(linux).toMatchObject({ name: "@alanleite/mind-bots-linux-x64", version: "0.1.0", os: ["linux"], cpu: ["x64"], files: ["bin/mind-bots"], license: "MIT", author: "Alan Leite <alanleite@me.com>" })
-  expect(linux.repository.url).toContain("github.com/alanleite/mind-bots")
+test("the package is one JavaScript package for Node 20 with no dependencies and no platform restriction", () => {
+  const main = manifest("0.1.0")
+  expect(main).toMatchObject({ name: "mind-bots", version: "0.1.0", type: "module", bin: { "mind-bots": "bin/mind-bots.js" }, engines: { node: ">=20" }, license: "MIT", author: "Alan Leite <alanleite@me.com>" })
+  expect(main.repository.url).toContain("github.com/alanleite/mind-bots")
+  expect(main).not.toHaveProperty("dependencies")
+  expect(main).not.toHaveProperty("optionalDependencies")
+  expect(main).not.toHaveProperty("os")
+  expect(main).not.toHaveProperty("cpu")
 })
 
-test("the main package lists every system at the same version", () => {
-  const main = mainManifest("0.1.0")
-  expect(main.bin).toEqual({ "mind-bots": "bin/mind-bots.js" })
-  expect(main.license).toBe("MIT")
-  expect(main.optionalDependencies).toEqual({
-    "@alanleite/mind-bots-darwin-arm64": "0.1.0",
-    "@alanleite/mind-bots-linux-x64": "0.1.0",
-  })
+test("only the bundle and the SQLite WebAssembly file are shipped", () => {
+  expect(manifest("0.1.0").files).toEqual(["bin/mind-bots.js", "bin/node-sqlite3-wasm.wasm"])
+  expect(bundleFiles).toHaveLength(2)
 })

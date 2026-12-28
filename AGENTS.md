@@ -28,7 +28,7 @@ The interface never changes the map: it sends actions to the core, which decides
 
 ## Code rules
 
-- TypeScript, bun (`bun test`), only pure functions and types, no classes.
+- TypeScript, bun (`bun test`), only pure functions and types, no classes. Runtime code (everything the published package runs) uses only Node APIs, `ws` and `node-sqlite3-wasm`, never Bun APIs: bun is the test runner and the build tool; `front/server.ts` and `server/client.ts` are Bun-only development tools and are not shipped.
 - No comments in the code (nor in tests).
 - Do not add unrequested functionality; reuse what exists; fewer parts.
 - Everything is in English: code, names, messages, tests, docs and commit messages.
@@ -40,7 +40,7 @@ The interface never changes the map: it sends actions to the core, which decides
 - `front/`: mind map editor.
 - `provider/`: harness connection.
 - `server/`: core server (WebSocket, stores, files).
-- `mind-bots/`: single binary (server and editor) and its build script (`bun build.ts`).
+- `mind-bots/`: the npm package: one Node >= 20 JavaScript bundle (server and editor) and its build script (`bun build.ts`).
 - `docs/`: shared documentation.
 
 The repository root belongs to the core/ front.

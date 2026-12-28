@@ -218,7 +218,9 @@ It imports and follows as in read-only mode (same nodes, same ids, same place ru
 
 An action that requires a capability the provider does not offer is refused by the border before changing the state, with `the provider <name> does not offer <capability>`.
 
-`--db` stores in SQLite (`bun:sqlite`) behind the same `Store`: table `nodes` (id, parent, position, unique `session_id`, JSON), `conversations` and `meta`. Without `--db`, it uses the JSON file.
+`--db` stores in SQLite (`node-sqlite3-wasm`, SQLite compiled to WebAssembly that reads and writes the file through Node `fs`; the file is a regular SQLite 3 file) behind the same `Store`: table `nodes` (id, parent, position, unique `session_id`, JSON), `conversations` and `meta`. Without `--db`, it uses the JSON file.
+
+SQLite file details of the WebAssembly store: it uses the rollback journal (`journal_mode = DELETE`), because WebAssembly SQLite has no shared memory for write-ahead logging. A file that an earlier version left in WAL mode is opened once with exclusive locking so SQLite reads its `-wal` file, and is folded into the main file and switched to the rollback journal; the earlier version must be stopped before. `<db>.owner` holds the pid of the process using the file: a second live process is refused ("is in use by the process N"), and a leftover `<db>.lock` folder from a crashed process is removed on open. Closing the store (shutdown) releases both.
 
 ## Provider interface (`provider/src/provider.ts`)
 
