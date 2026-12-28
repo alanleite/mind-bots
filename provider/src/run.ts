@@ -21,11 +21,13 @@ export const modelFor = (kind: string) => (kind === "sim" ? "simulated/large" : 
 
 export const autoAnswer = (kind: RequestKind) => (kind === "permission" ? "deny" : "short")
 
+export const claudeRoot = (env: Record<string, string | undefined>, home: string) => env.MV_CLAUDE_DIR || env.CLAUDE_CONFIG_DIR || join(home, ".claude")
+
 export const makeProvider = (kind: string, options: { observe?: boolean; prefix?: string; attachments?: string } = {}): Provider => {
   if (kind === "sim") return createSimulatedProvider(undefined, options.prefix)
   if (kind === claudeCodeName)
     return createClaudeCodeProvider({
-      root: process.env.MV_CLAUDE_DIR ?? join(homedir(), ".claude"),
+      root: claudeRoot(process.env, homedir()),
       bin: process.env.MV_CLAUDE_BIN ?? "claude",
       contextWindow: Number(process.env.MV_CONTEXT_WINDOW ?? 1_000_000),
       ...(options.attachments !== undefined ? { attachments: join(options.attachments, claudeCodeName) } : {}),

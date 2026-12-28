@@ -6,6 +6,7 @@ import type { MindMap } from "../../core/index"
 import { createBorder, type FileStore } from "./border"
 import { claudeCodeName, createClaudeCodeProvider, type Proc, type Spawn } from "./claude-code"
 import { projectDir } from "./claude-code-transcript"
+import { claudeRoot } from "./run"
 import { createSimulatedProvider } from "./simulated"
 
 const fixtures = join(import.meta.dir, "..", "fixtures", "claude-code")
@@ -380,4 +381,11 @@ test("folder in Claude Code: the group is the folder itself, checked on disk; st
   expect(border.state().map.nodes.n1!.agent!.harness).toMatchObject({ group: { key: fresh, title: "fresh" }, folder: fresh })
   expect(provider.regroup).toBeUndefined()
   expect(await border.act({ type: "changeFolder", id: "n1", folder: root })).toEqual({ ok: false, error: `provider ${claudeCodeName} does not support changing a session's folder; start a new session in that folder` })
+})
+
+test("the provider reads the transcripts where the CLI it runs writes them: MV_CLAUDE_DIR, else CLAUDE_CONFIG_DIR, else ~/.claude", () => {
+  expect(claudeRoot({}, "/home/someone")).toBe("/home/someone/.claude")
+  expect(claudeRoot({ CLAUDE_CONFIG_DIR: "/config/work" }, "/home/someone")).toBe("/config/work")
+  expect(claudeRoot({ CLAUDE_CONFIG_DIR: "" }, "/home/someone")).toBe("/home/someone/.claude")
+  expect(claudeRoot({ MV_CLAUDE_DIR: "/chosen", CLAUDE_CONFIG_DIR: "/config/work" }, "/home/someone")).toBe("/chosen")
 })

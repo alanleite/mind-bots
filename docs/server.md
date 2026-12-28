@@ -262,7 +262,7 @@ Folder and place: there is no group boundary. `moveNode` of any node, including 
 bun run main.ts --provider opencode,claude-code --read-only|--control [--db path/map.db] [--port 4571]
 ```
 
-Provider `claude-code` (`provider/src/claude-code.ts`, pure reading in `provider/src/claude-code-transcript.ts`). It reads `MV_CLAUDE_DIR` (default `~/.claude`), `MV_CLAUDE_BIN` (default `claude`) and `MV_CONTEXT_WINDOW`. Measured on Claude Code 2.1.319.
+Provider `claude-code` (`provider/src/claude-code.ts`, pure reading in `provider/src/claude-code-transcript.ts`). It reads `MV_CLAUDE_DIR` (default `CLAUDE_CONFIG_DIR` when set, where the CLI it runs writes, otherwise `~/.claude`), `MV_CLAUDE_BIN` (default `claude`) and `MV_CONTEXT_WINDOW`. Measured on Claude Code 2.1.319.
 
 How it reads the harness, chosen among the options (transcripts in `~/.claude/projects`, the CLI with `--resume` and streaming output, the Agent SDK): reading comes from the transcripts (`projects/<folder>/<session>.jsonl`, subagents in `<session>/subagents/agent-<id>.jsonl` and `.meta.json`) and from the registry of live processes (`sessions/<pid>.json`, with `status` `busy`/`idle`), followed with `fs.watch`, because it is the only way that sees live the sessions of any client (terminal, SDK, OpenCode) without writing anything; control uses the CLI (`claude -p --input-format stream-json --output-format stream-json`), a documented protocol, only in processes the map itself opens. The transcript format is not a public contract of Claude Code: the fixtures in `provider/fixtures/claude-code/` (scripted sessions that follow the format) pin down the format that is read.
 
