@@ -557,10 +557,9 @@
   .s-model { min-width: 0; max-width: 200px; padding: 0 var(--g2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-2); line-height: var(--lh-2); color: var(--muted); }
   .s-model[hidden] { display: none; }
   .s-choices { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: var(--g1); }
-  .s-model-fact { flex: 0 3 auto; min-width: 0; max-width: 176px; display: inline-flex; gap: var(--g1); white-space: nowrap; font-size: var(--fs-1); line-height: var(--lh-1); color: var(--quiet); }
-  .s-fact-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .s-fact-arrow { flex: none; }
-  .s-model-fact[hidden], .s-pick[hidden] { display: none; }
+  .s-pick.next { color: var(--c); }
+  .s-pick-tag { flex: none; padding: 0 var(--g1); border-radius: var(--g1); background: color-mix(in srgb, var(--c) 14%, transparent); font-size: 11px; line-height: 16px; font-weight: 500; }
+  .s-pick[hidden] { display: none; }
   .s-pick { flex: 0 1 auto; min-width: 0; max-width: 200px; height: var(--g5); padding: 0 var(--g2); display: inline-flex; align-items: center; gap: var(--g2); border: 0; border-radius: var(--g2);
     background: transparent; color: var(--muted); font-size: var(--fs-2); line-height: var(--lh-2); cursor: pointer; }
   .s-pick::after { content: ""; flex: none; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-2px) rotate(45deg); }
@@ -713,7 +712,6 @@
     .s-keys { margin-bottom: var(--g2); }
     .s-tools { flex-wrap: wrap; }
     .s-choices { order: 5; flex-basis: 100%; flex-wrap: wrap; justify-content: flex-start; }
-    .s-model-fact { flex-basis: 100%; max-width: 100%; padding-left: var(--g2); }
     .s-needs, .s-notice { margin-left: var(--g3); margin-right: var(--g3); }
   }
   #picking { position: fixed; top: calc(12px + env(safe-area-inset-top, 0px)); left: calc((100% - var(--panel-open, 0px)) / 2); transform: translateX(-50%); z-index: 60; max-width: 90vw; padding: 8px 18px; border-radius: 999px;

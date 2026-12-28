@@ -243,7 +243,8 @@ export const createBorder = (map: MindMap, providers: Record<string, Provider>, 
       case "renameAgent":
         return provider.rename!(command.agentRef, command.title)
       case "runSchedule": {
-        const refusal = command.selection && provider.models ? modelRefusal(await provider.models(), command.provider, command.selection.model, command.selection.reasoning) : undefined
+        const chosen = findByAgentRef(state.map, command.agentRef)?.agent?.selection ?? command.selection
+        const refusal = chosen && provider.models ? modelRefusal(await provider.models(), command.provider, chosen.model, chosen.reasoning) : undefined
         if (refusal) throw new Error(`the session's model choice is no longer valid: ${refusal.error}; choose another`)
         if (command.skill !== undefined) return provider.runSkill!(command.agentRef, command.skill, command.text, command.selection)
         return provider.send!(command.agentRef, command.text!, command.selection)

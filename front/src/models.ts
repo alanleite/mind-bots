@@ -1,4 +1,5 @@
 import { t, type Key } from "./i18n"
+import { nextSelection } from "./core"
 
 export type ModelInfo = { ref: string; title: string; reasoning: string[] }
 export type ModelsRequest = { search?: string; limit?: number; cursor?: string }
@@ -32,10 +33,12 @@ export const filterModels = (models: ModelInfo[], search: string): ModelInfo[] =
 }
 
 export const nextChoice = (agent: { model: string; reasoning?: string; selection?: Choice }): Choice =>
-  agent.selection ?? (agent.reasoning ? { model: agent.model, reasoning: agent.reasoning } : { model: agent.model })
+  nextSelection(agent) ?? (agent.reasoning ? { model: agent.model, reasoning: agent.reasoning } : { model: agent.model })
 
-export const diverges = (agent: { model: string; reasoning?: string; selection?: Choice }): boolean =>
-  agent.selection !== undefined && (agent.selection.model !== agent.model || (agent.selection.reasoning ?? "") !== (agent.reasoning ?? ""))
+export const diverges = (agent: { model: string; reasoning?: string; selection?: Choice }): { model: boolean; reasoning: boolean } => {
+  const next = nextChoice(agent)
+  return { model: next.model !== agent.model, reasoning: (next.reasoning ?? "") !== (agent.reasoning ?? "") }
+}
 
 export const withModel = (models: ModelInfo[] | null, current: Choice, ref: string): Choice =>
   current.reasoning !== undefined && levelsOf(models, ref).includes(current.reasoning) ? { model: ref, reasoning: current.reasoning } : { model: ref }

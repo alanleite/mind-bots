@@ -27,10 +27,14 @@ test("next send choice and divergence from the model in use", () => {
   expect(nextChoice({ model: "a/x", reasoning: "high" })).toEqual({ model: "a/x", reasoning: "high" })
   expect(nextChoice({ model: "a/x" })).toEqual({ model: "a/x" })
   expect(nextChoice({ model: "a/x", selection: { model: "a/y" } })).toEqual({ model: "a/y" })
-  expect(diverges({ model: "a/x" })).toBe(false)
-  expect(diverges({ model: "a/x", selection: { model: "a/x" } })).toBe(false)
-  expect(diverges({ model: "a/x", reasoning: "high", selection: { model: "a/x" } })).toBe(true)
-  expect(diverges({ model: "a/y", selection: { model: "a/x" } })).toBe(true)
+  expect(nextChoice({ model: "a/x", reasoning: "medium", selection: { model: "a/x" } })).toEqual({ model: "a/x", reasoning: "medium" })
+  const same = { model: false, reasoning: false }
+  expect(diverges({ model: "a/x" })).toEqual(same)
+  expect(diverges({ model: "a/x", selection: { model: "a/x" } })).toEqual(same)
+  expect(diverges({ model: "a/x", reasoning: "medium", selection: { model: "a/x" } })).toEqual(same)
+  expect(diverges({ model: "a/x", reasoning: "medium", selection: { model: "a/x", reasoning: "high" } })).toEqual({ model: false, reasoning: true })
+  expect(diverges({ model: "a/y", selection: { model: "a/x" } })).toEqual({ model: true, reasoning: false })
+  expect(diverges({ model: "a/y", reasoning: "high", selection: { model: "a/x" } })).toEqual({ model: true, reasoning: true })
 })
 
 test("switching model keeps the level only if the new one accepts it", () => {

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { applyAction, applyAgentEvent, validateMap } from "./index"
+import { applyAction, applyAgentEvent, nextSelection, validateMap } from "./index"
 import type { Agent, MindMap } from "./index"
 
 const agent: Agent = { ref: "s1", provider: "p", model: "p/a", state: "idle", contextUsed: 0 }
@@ -41,6 +41,15 @@ test("sendMessage carries the session's choice in the command; without a choice,
   })
   const plain = applyAction(map(), { type: "sendMessage", id: "n1", text: "hi" })
   expect(plain.ok && plain.commands[0]).toEqual({ type: "sendMessage", provider: "p", agentRef: "s1", text: "hi" })
+})
+
+test("a choice without a level on the model in use keeps the level the session runs at; another model or no known level goes as chosen", () => {
+  expect(applyAction(map({ reasoning: "medium", selection: { model: "p/a" } }), { type: "sendMessage", id: "n1", text: "hi" })).toMatchObject({
+    commands: [{ type: "sendMessage", selection: { model: "p/a", reasoning: "medium" } }],
+  })
+  expect(nextSelection({ model: "p/a", reasoning: "medium", selection: { model: "p/b" } })).toEqual({ model: "p/b" })
+  expect(nextSelection({ model: "p/a", selection: { model: "p/a" } })).toEqual({ model: "p/a" })
+  expect(nextSelection({ model: "p/a", reasoning: "medium" })).toBeUndefined()
 })
 
 test("startAgent accepts the level and carries it in the command; an empty level is refused", () => {

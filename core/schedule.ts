@@ -1,5 +1,6 @@
 import { applyMapEvents } from "./events"
 import { getNode } from "./map"
+import { nextSelection } from "./issues"
 import type { Action, Applied, Command, MapEvent, MindMap, Schedule, ScheduleRun, ScheduleTask, ScheduleWhen } from "./types"
 
 export const minCadenceMs = 60_000
@@ -207,7 +208,7 @@ export const tickSchedules = (map: MindMap, now: number): Applied => {
       agentRef: agent.ref,
       at: now,
       ...tidy(schedule).task,
-      ...(agent.selection ? { selection: agent.selection } : {}),
+      ...(agent.selection ? { selection: nextSelection(agent) } : {}),
     })
   }
   return done(map, events, commands)

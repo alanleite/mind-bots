@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { applyConversationEvents } from "../../core/index"
-import type { AgentEvent, ConversationEvent, MindMap } from "../../core/index"
+import type { AgentEvent, ConversationEvent, MindMap, ModelSelection } from "../../core/index"
 import { createBorder } from "./border"
 import type { Provider } from "./provider"
 import { createSimulatedProvider } from "./simulated"
@@ -532,4 +532,22 @@ test("a stored choice that the provider no longer offers is refused on send, wit
   expect(await border.act({ type: "sendMessage", id: "n1", text: "hi" })).toMatchObject({ ok: false, code: "reasoning-unknown", error: expect.stringContaining("the session's model choice is no longer valid") })
   expect(border.state().map.nodes.n1!.agent!.selection).toEqual({ model: "simulated/small", reasoning: "max" })
   expect(border.conversation("n1").some((message) => message.text === "hi")).toBe(false)
+})
+
+test("a scheduled run checks the stored choice like a send: a level the session runs at but the catalog omits goes through", async () => {
+  const sent: (ModelSelection | undefined)[] = []
+  const provider: Provider = {
+    ...createSimulatedProvider(instant),
+    models: async () => [{ ref: "simulated/large", title: "Simulated large", reasoning: ["low"] }],
+    send: async (_agent, _text, selection) => void sent.push(selection),
+  }
+  const t0 = 1_700_000_000_000
+  const base = map()
+  base.nodes.n1 = { ...base.nodes.n1!, agent: { ref: "s1", provider: "simulated", model: "simulated/large", reasoning: "medium", selection: { model: "simulated/large" }, state: "idle", contextUsed: 0 }, schedule: { when: { kind: "at", at: t0 + 1000 }, task: { text: "check" }, next: t0 + 1000 } }
+  let now = t0
+  const border = createBorder(base, { simulated: provider }, {}, undefined, () => now)
+  now = t0 + 2000
+  await border.tick()
+  await settle()
+  expect(sent).toEqual([{ model: "simulated/large", reasoning: "medium" }])
 })

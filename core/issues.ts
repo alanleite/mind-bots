@@ -1,10 +1,13 @@
 import { findByAgentRef } from "./map"
-import type { Agent, MindMap } from "./types"
+import type { Agent, MindMap, ModelSelection } from "./types"
 
 export const chosenAgent = (agent: Agent): Agent | undefined =>
   agent.harness?.interaction?.human === true
     ? undefined
     : { ...agent, harness: { ...agent.harness, interaction: { ...agent.harness?.interaction, human: true } } }
+
+export const nextSelection = (agent: Pick<Agent, "model" | "reasoning" | "selection">): ModelSelection | undefined =>
+  agent.selection?.reasoning === undefined && agent.selection?.model === agent.model && agent.reasoning !== undefined ? { model: agent.model, reasoning: agent.reasoning } : agent.selection
 
 export const mapIssues = (map: MindMap): string[] =>
   Object.values(map.nodes).flatMap((node) => {

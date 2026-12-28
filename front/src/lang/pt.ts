@@ -669,4 +669,5 @@ export const pt: Record<keyof typeof en, string> = {
   "modal.toolOutputCut": "Saída cortada em 20.000 caracteres.",
   "modal.toolNoOutput": "Sem saída.",
   "modal.toolNoResult": "Sem resultado: a sessão parou antes de esta chamada responder",
+  "modal.nextTag": "próxima",
 }

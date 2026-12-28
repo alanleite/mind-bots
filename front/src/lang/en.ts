@@ -667,4 +667,5 @@ export const en = {
   "modal.toolOutputCut": "Output cut at 20,000 characters.",
   "modal.toolNoOutput": "No output.",
   "modal.toolNoResult": "No result: the session stopped before this call reported back",
+  "modal.nextTag": "next",
 }

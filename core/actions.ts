@@ -1,6 +1,6 @@
 import { agentNodeId, childrenOf, findByAgentRef, folderOf, followMoves, isSelfOrDescendant, isSide, lighterSide, movedTo, orderAfter, sessionFollower, withoutSubtree, getNode, subtreeIds } from "./map"
 import { applyMapEvents } from "./events"
-import { chosenAgent } from "./issues"
+import { chosenAgent, nextSelection } from "./issues"
 import { sessionMaterial, userReference, withoutReference } from "./references"
 import { invalidActionFields, isAgentRole, isEmoji, onlyAttachments, validateAttachments, validateReference, GROUP_COLORS, isGroupColor } from "./validate"
 import { applyScheduleAction, isScheduleAction } from "./schedule"
@@ -203,7 +203,7 @@ export const applyAction = (map: MindMap, action: Action, now?: number): Applied
           agentRef: agent.ref,
           text: action.text,
           ...(attachments.length > 0 ? { attachments } : {}),
-          ...(agent.selection ? { selection: agent.selection } : {}),
+          ...(agent.selection ? { selection: nextSelection(agent) } : {}),
         },
       ])
     }

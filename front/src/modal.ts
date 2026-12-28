@@ -193,7 +193,6 @@ export const createSessionModal = (deps: Deps): SessionModal => {
   backSep.setAttribute("aria-hidden", "true")
   meta.append(back, backSep, stateEl, ctx, schedChip)
   const model = el("span", "s-model")
-  const fact = el("span", "s-model-fact")
   const pickButton = (label: string): HTMLButtonElement => {
     const button = el("button", "s-pick")
     button.type = "button"
@@ -202,9 +201,8 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     button.setAttribute("aria-label", label)
     return button
   }
-  const pickText = (button: HTMLElement, text: string) => {
-    const span = el("span", "s-pick-text", text)
-    button.replaceChildren(span)
+  const pickText = (button: HTMLElement, text: string, next = false) => {
+    button.replaceChildren(...(next ? [el("span", "s-pick-tag", t("modal.nextTag"))] : []), el("span", "s-pick-text", text))
   }
   const modelPick = pickButton(t("modal.nextModelLabel"))
   const levelPick = pickButton(t("modal.nextLevelLabel"))
@@ -231,9 +229,11 @@ export const createSessionModal = (deps: Deps): SessionModal => {
   const levelItems = (choice: () => Choice | null) => (): { items: MenuItem[]; note: string } => {
     const now = choice()
     const levels = now ? levelsOf(sessionList(), now.model) : []
+    const agent = lastSession?.agent
+    const keeps = agent?.reasoning !== undefined && now?.model === agent.model
     return {
       items: [
-        { value: "", label: levelLabel(undefined), meta: t("modal.modelDefault"), current: now?.reasoning === undefined },
+        ...(keeps ? [] : [{ value: "", label: levelLabel(undefined), meta: t("modal.modelDefault"), current: now?.reasoning === undefined }]),
         ...levels.map((id) => ({ value: id, label: levelLabel(id), current: now?.reasoning === id })),
       ],
       note: "",
@@ -510,7 +510,7 @@ export const createSessionModal = (deps: Deps): SessionModal => {
   plusWrap.append(plus, kinds)
   const tools = el("div", "s-tools")
   const choices = el("span", "s-choices")
-  choices.append(model, fact, modelPick, levelPick)
+  choices.append(model, modelPick, levelPick)
   const noFilesNote = el("span", "s-no-files")
   noFilesNote.hidden = true
   tools.append(plusWrap, noFilesNote, el("span", "s-tools-gap"), choices, dictation.button, send)
@@ -1408,7 +1408,6 @@ export const createSessionModal = (deps: Deps): SessionModal => {
     model.title = agent?.model ? t("modal.sessionModel", { model: agent.model }) : ""
     modelPick.hidden = !selectable
     levelPick.hidden = !selectable
-    fact.hidden = true
     if (!agent || !selectable) {
       modelMenu.close()
       levelMenu.close()
@@ -1419,20 +1418,26 @@ export const createSessionModal = (deps: Deps): SessionModal => {
       modelMenu.close()
       levelMenu.close()
     }
-    pickText(modelPick, modelLabel(models, next.model))
+    const changed = diverges(agent)
+    pickText(modelPick, modelLabel(models, next.model), changed.model)
     modelPick.title = t("modal.nextModelTitle", { model: next.model })
     modelPick.disabled = !online() || models === null || selecting.has(session.id)
     levelPick.hidden = levelsOf(models, next.model).length === 0 && next.reasoning === undefined
-    pickText(levelPick, levelLabel(next.reasoning))
+    pickText(levelPick, levelLabel(next.reasoning), changed.reasoning)
     levelPick.title = t("modal.nextLevelLabel")
     levelPick.disabled = modelPick.disabled
     if (modelPick.disabled) modelMenu.close()
     if (levelPick.disabled || levelPick.hidden) levelMenu.close()
-    if (diverges(agent)) {
-      const used = `${modelLabel(models, agent.model)}${agent.reasoning ? ` · ${levelLabel(agent.reasoning)}` : ""}`
-      fact.hidden = false
-      fact.replaceChildren(el("span", "s-fact-name", used), el("span", "s-fact-arrow", "→"))
-      fact.title = t("modal.inUseNow", { used, next: `${modelLabel(models, next.model)}${next.reasoning ? ` · ${levelLabel(next.reasoning)}` : ""}` })
+    modelPick.classList.toggle("next", changed.model)
+    levelPick.classList.toggle("next", changed.reasoning)
+    const used = `${modelLabel(models, agent.model)}${agent.reasoning ? ` · ${levelLabel(agent.reasoning)}` : ""}`
+    const inUse = t("modal.inUseNow", { used, next: `${modelLabel(models, next.model)}${next.reasoning ? ` · ${levelLabel(next.reasoning)}` : ""}` })
+    for (const [pick, label, value, moved] of [
+      [modelPick, t("modal.nextModelLabel"), modelLabel(models, next.model), changed.model],
+      [levelPick, t("modal.nextLevelLabel"), levelLabel(next.reasoning), changed.reasoning],
+    ] as const) {
+      pick.setAttribute("aria-label", moved ? `${label}: ${value}. ${inUse}` : `${label}: ${value}`)
+      if (moved) pick.title = inUse
     }
   }
 

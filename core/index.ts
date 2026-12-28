@@ -1,7 +1,7 @@
 export * from "./types"
 export { applyAction } from "./actions"
 export { applyAgentEvent } from "./agent"
-export { chosenAgent, mapIssues } from "./issues"
+export { chosenAgent, mapIssues, nextSelection } from "./issues"
 export { referenceLimit } from "./references"
 export { applyMapEvent, applyMapEvents } from "./events"
 export { validateMap, validateState, isEmoji, GROUP_COLORS, ACTIVITY_KINDS, clampTool, toolLimits, validateTool, newerTool, boundOutputs } from "./validate"
