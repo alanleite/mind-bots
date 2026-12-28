@@ -10,6 +10,7 @@ import {
   initialStream,
   initialTail,
   laterEnds,
+  lastReply,
   mentionsOf,
   parseLines,
   permissionReply,
@@ -347,7 +348,7 @@ test("CLI-injected turns: the session title skips commands and notes, commands e
   const transcript = await lines("injected.jsonl")
   expect(summarize(transcript, []).title).toStartWith("Rewrite the viability tab")
   expect(mentionsOf([{ type: "user", message: { role: "user", content: "<command-name>/open</command-name><command-args>notes.md</command-args>" } }, { type: "user", message: { role: "user", content: "<bash-input>cat notes.md</bash-input>" } }], "/example/workspace/app")).toEqual([])
-  expect(endsIn(transcript)).toEqual({
+  expect(endsIn(transcript)).toMatchObject({
     b0000001: { id: "b0000001", status: "failed", at: Date.parse("2026-12-20T10:00:09.000Z") },
     a0000000000000c01: { id: "a0000000000000c01", status: "completed", at: Date.parse("2026-12-20T10:00:11.000Z") },
     a0000000000000c02: { id: "a0000000000000c02", status: "killed", at: Date.parse("2026-12-20T10:00:13.000Z") },
@@ -419,4 +420,15 @@ test("a background command a subagent started reports in the subagent's transcri
   }
   expect(historyOf([line])).toEqual([{ from: "system", text: 'Background command "Sleep 25 seconds then echo counted, in background" completed (exit code 0)', harnessId: "meta-1" }])
   expect(entryOf({ ...line, origin: undefined })).toBeUndefined()
+})
+
+test("the same notice read twice under one entry id keeps its first time, and the latest real reply of a transcript is found", () => {
+  const prompt = "<task-notification><task-id>a6</task-id><status>completed</status></task-notification>"
+  const queued: Line = { type: "attachment", timestamp: "2026-12-20T10:00:01.000Z", attachment: { type: "queued_command", commandMode: "task-notification", source_uuid: "same", prompt } }
+  const persisted: Line = { type: "user", uuid: "same", timestamp: "2026-12-20T10:00:09.000Z", turnOrigin: "task_notification", message: { role: "user", content: prompt } }
+  expect(endsIn([queued, persisted]).a6).toEqual({ id: "a6", status: "completed", at: Date.parse("2026-12-20T10:00:01.000Z"), key: "same" })
+  expect(laterEnds(endsIn([queued]), endsIn([persisted])).a6!.at).toBe(Date.parse("2026-12-20T10:00:01.000Z"))
+  const reply = (at: string, model = "example-small-1"): Line => ({ type: "assistant", timestamp: at, message: { model, content: [] } })
+  expect(lastReply([reply("2026-12-20T10:00:05.000Z"), reply("2026-12-20T10:00:03.000Z"), reply("2026-12-20T10:00:09.000Z", "<synthetic>"), persisted])).toBe(Date.parse("2026-12-20T10:00:05.000Z"))
+  expect(lastReply([persisted])).toBeUndefined()
 })

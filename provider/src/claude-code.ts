@@ -12,6 +12,7 @@ import {
   contextOf,
   endsIn,
   laterEnds,
+  lastReply,
   grantArgs,
   grantSettings,
   grantsOf,
@@ -172,6 +173,8 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
   const recognitions = new Map<string, Recognition>()
   const scannedAt = new Map<string, number>()
   const taskEnds = new Map<string, Record<string, TaskEnd>>()
+  const replies = new Map<string, number>()
+  const starts = new Map<string, number>()
   const watchers: FSWatcher[] = []
   let registry = new Map<string, Running>()
   let chain: Promise<unknown> = Promise.resolve()
@@ -299,7 +302,8 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
     const found = [...taskEnds.entries()].flatMap(([ref, ends]) => (splitRef(ref).session === session && ends[agent] ? [ends[agent]!] : []))
     const end = found.reduce<Record<string, TaskEnd>>((ends, item) => laterEnds(ends, { [agent]: item }), {})[agent]
     if (!end) return undefined
-    return { state: end.status === "failed" ? "failed" : "done", resumed: entry.summary.replied !== undefined && !Number.isNaN(end.at) && entry.summary.replied > end.at }
+    const replied = Math.max(entry.summary.replied ?? -Infinity, replies.get(entry.ref) ?? -Infinity)
+    return { state: end.status === "failed" ? "failed" : "done", resumed: !Number.isNaN(end.at) && replied > end.at }
   }
 
   const over = (entry: Entry) => {
@@ -325,16 +329,17 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
     return endOf(entry)?.state ?? "done"
   }
 
-  const readEnds = async (ref: string, path: string) => {
-    const text = await readText(path, 0).catch(() => "")
-    const lines = parseLines(text.split("\n").filter((line) => line.includes("task-notification")).join("\n"))
+  const readEnds = async (ref: string, path: string, size: number) => {
+    const bytes = await readFile(path).catch(() => Buffer.alloc(0))
+    starts.set(ref, size > 0 ? bytes.subarray(0, size).lastIndexOf(10) + 1 : 0)
+    const lines = parseLines(bytes.toString("utf8").split("\n").filter((line) => line.includes("task-notification")).join("\n"))
     taskEnds.set(ref, laterEnds(taskEnds.get(ref) ?? {}, endsIn(lines)))
     syncSubagents(splitRef(ref).session)
   }
 
   const follow = (entry: Entry, fromStart = false) => {
     if (tails.has(entry.ref)) return
-    tails.set(entry.ref, { path: entry.path, offset: fromStart ? 0 : entry.size, rest: "", state: initialTail(entry.summary), ...(cwdOf(entry) !== undefined ? { cwd: cwdOf(entry) } : {}) })
+    tails.set(entry.ref, { path: entry.path, offset: fromStart ? 0 : Math.min(starts.get(entry.ref) ?? entry.size, entry.size), rest: "", state: initialTail(entry.summary), ...(cwdOf(entry) !== undefined ? { cwd: cwdOf(entry) } : {}) })
   }
 
   const existing = (target: string) => {
@@ -368,7 +373,7 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
     const map = target.map()
     if (home !== undefined && !(home in map.nodes)) throw new Error(`the destination node "${home}" no longer exists`)
     if (!explicit && !followed(map, followHint(entry, map))) return false
-    if (!taskEnds.has(entry.ref)) await readEnds(entry.ref, entry.path)
+    if (!taskEnds.has(entry.ref)) await readEnds(entry.ref, entry.path, entry.size)
     const cwd = cwdOf(entry)
     const known = nodeOfSession(map, entry.ref)?.agent !== undefined
     const grouping = cwd !== undefined ? projectGroup(map, cwd) : undefined
@@ -444,19 +449,20 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
     const info = await stat(tail.path).catch(() => undefined)
     if (!info || info.size === tail.offset) return
     const offset = info.size < tail.offset ? 0 : tail.offset
-    const text = tail.rest + (await readText(tail.path, offset, info.size))
+    const text = (offset === 0 ? "" : tail.rest) + (await readText(tail.path, offset, info.size))
     const cut = text.lastIndexOf("\n")
     const lines = parseLines(cut < 0 ? "" : text.slice(0, cut))
     const result = translateLines(tail.state, ref, lines, config.contextWindow, local)
     const ended = endsIn(lines)
+    const reply = lastReply(lines)
+    if (offset === 0) replies.delete(ref)
+    if (reply !== undefined) replies.set(ref, Math.max(reply, replies.get(ref) ?? -Infinity))
     tails.set(ref, { ...tail, offset: info.size, rest: cut < 0 ? text : text.slice(cut + 1), state: result.state })
     emit(consumeMapText(ref, calm(ref, runs.has(ref) ? result.events.filter((event) => event.type !== "agentModeChanged") : result.events)))
     if (result.title !== undefined) emit(titleChanged(target.map(), ref, result.title))
-    if (offset === 0) taskEnds.delete(ref)
-    if (Object.keys(ended).length > 0) {
-      taskEnds.set(ref, laterEnds(taskEnds.get(ref) ?? {}, ended))
-      syncSubagents(splitRef(ref).session)
-    }
+    if (offset === 0) taskEnds.set(ref, ended)
+    else if (Object.keys(ended).length > 0) taskEnds.set(ref, laterEnds(taskEnds.get(ref) ?? {}, ended))
+    if (offset === 0 || Object.keys(ended).length > 0 || reply !== undefined) syncSubagents(splitRef(ref).session)
     if (result.ended && !runs.has(ref)) scanReferences(ref)
   }
 

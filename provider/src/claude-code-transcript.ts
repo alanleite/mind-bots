@@ -115,7 +115,7 @@ const joined = (content: unknown) =>
     .map((block) => block.text as string)
     .join("\n")
 
-export type TaskEnd = { id: string; status: string; at: number }
+export type TaskEnd = { id: string; status: string; at: number; key?: string }
 
 export type Entry = { from: "user"; text: string; command?: true } | { from: "system"; text: string; task?: TaskEnd }
 
@@ -256,14 +256,26 @@ export const entryOf = (line: Line): Entry | undefined => {
 
 const sooner = (at: number) => (Number.isNaN(at) ? -Infinity : at)
 
+const kept = (old: TaskEnd | undefined, end: TaskEnd) => old !== undefined && ((old.key !== undefined && old.key === end.key) || sooner(old.at) > sooner(end.at))
+
 export const laterEnds = (known: Record<string, TaskEnd>, found: Record<string, TaskEnd>): Record<string, TaskEnd> =>
-  Object.values(found).reduce((ends, end) => (ends[end.id] !== undefined && sooner(ends[end.id]!.at) > sooner(end.at) ? ends : { ...ends, [end.id]: end }), known)
+  Object.values(found).reduce((ends, end) => (kept(ends[end.id], end) ? ends : { ...ends, [end.id]: end }), known)
 
 export const endsIn = (lines: Line[]): Record<string, TaskEnd> =>
   lines.reduce<Record<string, TaskEnd>>((ends, line) => {
     const entry = line.type === "user" || line.type === "attachment" ? entryOf(line) : undefined
-    return entry?.from === "system" && entry.task ? laterEnds(ends, { [entry.task.id]: entry.task }) : ends
+    if (entry?.from !== "system" || !entry.task) return ends
+    const key = userId(line)
+    return laterEnds(ends, { [entry.task.id]: { ...entry.task, ...(key !== undefined ? { key } : {}) } })
   }, {})
+
+const replyTime = (line: Line) => (line.type === "assistant" && typeof line.message?.model === "string" && line.message.model !== "<synthetic>" ? timeOf(line) : Number.NaN)
+
+export const lastReply = (lines: Line[]): number | undefined =>
+  lines.reduce<number | undefined>((latest, line) => {
+    const at = replyTime(line)
+    return Number.isNaN(at) || (latest !== undefined && latest >= at) ? latest : at
+  }, undefined)
 
 export const userText = (line: Line): string | undefined => {
   const entry = entryOf(line)

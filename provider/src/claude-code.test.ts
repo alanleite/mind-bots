@@ -743,7 +743,7 @@ test("a message replayed while an interrupt is in flight is not counted twice: a
   await until(() => run.ended)
 })
 
-test("a subagent's state follows the task notification of its owner, even before its metadata says finished and when the notice is outside the summary windows: failed shows failed, a resumed subagent works again despite stale metadata, a nested notice counts, and the notification is a note on the owner", async () => {
+test("a subagent's state follows the task notification of its owner, even before its metadata says finished and when the notice is outside the summary windows: failed shows failed, a resumed subagent works again despite stale metadata, a nested notice counts and is forgotten when its transcript is replaced, and the notification is a note on the owner", async () => {
   const live = new Set([78])
   const { provider, project, root, work } = await setup({ alive: (pid) => live.has(pid) })
   const owner = join(project, `${A}.jsonl`)
@@ -796,4 +796,6 @@ test("a subagent's state follows the task notification of its owner, even before
   appendFileSync(join(project, A, "subagents", "agent-nest.jsonl"), notice("inner", "completed", 59, "n-inner").replace("2026-03-25T09:01:59", "2026-03-25T09:02:09"))
   await until(() => state("inner") === "done")
   expect(state("nest")).toBe("working")
+  writeFileSync(join(project, A, "subagents", "agent-nest.jsonl"), sidechain("again", 3))
+  await until(() => state("inner") === "working")
 })
