@@ -542,3 +542,26 @@ test("a permission without suggestions offers no always; answering always is ref
   expect(border.state().map.nodes.n1!.agent!.pending).toEqual([{ id: "p1", kind: "permission" }])
   expect(await border.act({ type: "answerRequest", id: "n1", requestId: "p1", answer: "always" })).toMatchObject({ ok: false })
 })
+
+test("a subagent the owner ran again with the same description is told apart by its order", async () => {
+  const { provider, work, project, fakes } = await setup()
+  const border = createBorder(empty(), { [claudeCodeName]: provider })
+  await provider.observe!(border.host, { control: true })
+  await border.act({ type: "createNode", id: "n1", parent: "root", title: "delegate" })
+  await border.act({ type: "startAgent", id: "n1", role: "orchestrator", provider: claudeCodeName, model: "example-small-1", group: work })
+  const nodes = () => border.state().map.nodes
+  const ref = nodes().n1!.agent!.ref
+  fakes.find((fake) => fake.args.includes("--session-id"))!.push({ type: "assistant", message: { id: "m-1", model: "example-small-1", content: [] } })
+  appendFileSync(join(project, `${ref}.jsonl`), `${JSON.stringify({ type: "user", uuid: "u-1", cwd: work, promptSource: "sdk", message: { role: "user", content: "delegate" } })}\n`)
+  mkdirSync(join(project, ref, "subagents"), { recursive: true })
+  const spawn = (id: string, at: string) => {
+    writeFileSync(join(project, ref, "subagents", `agent-${id}.meta.json`), JSON.stringify({ description: "Audit the edge" }))
+    writeFileSync(join(project, ref, "subagents", `agent-${id}.jsonl`), `${JSON.stringify({ type: "user", isSidechain: true, agentId: id, cwd: work, timestamp: at, message: { role: "user", content: "audit" } })}\n`)
+  }
+  spawn("first", "2026-12-28T10:00:00.000Z")
+  await until(() => nodes()[`agent:${ref}:first`] !== undefined)
+  spawn("again", "2026-12-28T10:05:00.000Z")
+  await until(() => nodes()[`agent:${ref}:again`] !== undefined)
+  expect(nodes()[`agent:${ref}:first`]!.title).toBe("Audit the edge")
+  expect(nodes()[`agent:${ref}:again`]!.title).toBe("Audit the edge (2)")
+})

@@ -221,12 +221,22 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
   const childrenOf = (ref: string) => [...entries.values()].filter((entry) => entry.parent === ref)
   const mains = () => [...entries.values()].filter((entry) => entry.parent === undefined && cwdOf(entry) !== undefined)
 
+  const titleOf = (entry: Entry): string | undefined => {
+    if (entry.parent === undefined || entry.description === undefined) return entry.description ?? entry.summary.title
+    const started = (other: Entry) => other.summary.created ?? other.mtimeMs
+    const same = childrenOf(entry.parent)
+      .filter((other) => other.description === entry.description)
+      .sort((a, b) => started(a) - started(b) || (a.ref < b.ref ? -1 : 1))
+    const place = same.findIndex((other) => other.ref === entry.ref)
+    return place > 0 ? `${entry.description} (${place + 1})` : entry.description
+  }
+
   const hintOf = (entry: Entry, map: MindMap): SessionHint => {
     const cwd = cwdOf(entry)
     const human = humans.has(entry.ref) || entry.summary.via === "cli"
     return {
       ref: entry.ref,
-      ...(entry.description ?? entry.summary.title ? { title: entry.description ?? entry.summary.title } : {}),
+      ...(titleOf(entry) !== undefined ? { title: titleOf(entry) } : {}),
       ...(entry.summary.model !== undefined ? { model: entry.summary.model } : {}),
       ...(entry.summary.reasoning !== undefined ? { reasoning: entry.summary.reasoning } : {}),
       ...(entry.summary.mode !== undefined && !runs.has(entry.ref) ? { mode: entry.summary.mode } : {}),
@@ -775,7 +785,7 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
         return [
           {
             ref: entry.ref,
-            title: entry.description ?? entry.summary.title ?? entry.ref,
+            title: titleOf(entry) ?? entry.ref,
             group: map ? projectGroup(map, cwd).group : projectFacts(cwd),
             ...(entry.parent !== undefined ? { parent: entry.parent } : {}),
             state: stateOf(entry),
