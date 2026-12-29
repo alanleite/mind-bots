@@ -360,6 +360,17 @@ test("CLI-injected turns: the session title skips commands and notes, commands e
   expect(endsIn([{ type: "user", message: { role: "user", content: "<task-notification><task-id>a8</task-id><status>running</status></task-notification>" } }])).toEqual({})
 })
 
+test("turns the harness injects show as a short note: host notices, peer messages and markup-only turns nobody typed; a person's own markup stays theirs", () => {
+  expect(entryOf({ type: "user", promptSource: "sdk", turnOrigin: "host_synthetic", message: { role: "user", content: '<system-reminder>\nThe session "Build" you started finished a turn.\nMore detail.\n</system-reminder>\n\n<side-sessions-event>None is working.</side-sessions-event>' } })).toEqual({
+    from: "system",
+    text: 'The session "Build" you started finished a turn.',
+  })
+  expect(entryOf({ type: "attachment", attachment: { type: "queued_command", commandMode: "prompt", isMeta: true, origin: { kind: "peer" }, prompt: '<agent-message from="a1">\n[Subagent hand-back] Report follows.\n</agent-message>' } })).toEqual({ from: "system", text: "[Subagent hand-back] Report follows." })
+  expect(entryOf({ type: "user", promptSource: "sdk", turnOrigin: "sdk", message: { role: "user", content: "<ci-monitor-event>Auto-fix is watching <b>PR 1</b>.</ci-monitor-event>" } })).toEqual({ from: "system", text: "Auto-fix is watching PR 1." })
+  expect(entryOf({ type: "user", promptSource: "sdk", turnOrigin: "sdk", message: { role: "user", content: "<b>bold</b> and plain" } })).toEqual({ from: "user", text: "<b>bold</b> and plain" })
+  expect(entryOf({ type: "user", origin: { kind: "human" }, turnOrigin: "human", message: { role: "user", content: '<pasted_content id="1">log</pasted_content>' } })).toEqual({ from: "user", text: '<pasted_content id="1">log</pasted_content>' })
+})
+
 test("task notification note: failed and unknown endings, no summary, no usage", () => {
   expect(taskNote('<task-notification><task-id>a1</task-id><status>failed</status><summary>Agent "Fix it" failed: boom "x"</summary><usage><tool_uses>0</tool_uses><duration_ms>3600000</duration_ms></usage></task-notification>')).toEqual({
     text: 'Subagent "Fix it" failed · 0 tools · 1h',
@@ -379,7 +390,10 @@ test("wrappers: text between two wrappers is the user's and stays, a person's pa
   expect(entryOf({ type: "user", message: { role: "user", content: sandwich } })).toEqual({ from: "user", text: sandwich })
   const pasted = "<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n</task-notification>"
   expect(entryOf({ type: "user", origin: { kind: "human" }, promptSource: "typed", message: { role: "user", content: pasted } })).toEqual({ from: "user", text: pasted })
-  expect(entryOf({ type: "user", origin: { kind: "human" }, message: { role: "user", content: "<command-name>/model</command-name>" } })).toEqual({ from: "user", text: "<command-name>/model</command-name>" })
+  expect(entryOf({ type: "user", origin: { kind: "human" }, promptSource: "typed", message: { role: "user", content: "<command-name>/model</command-name>" } })).toEqual({ from: "user", text: "<command-name>/model</command-name>" })
+  expect(entryOf({ type: "user", origin: { kind: "human" }, turnOrigin: "human", message: { role: "user", content: "<command-message>lead</command-message>\n<command-name>/lead</command-name>\n<command-args>go</command-args>" } })).toEqual({ from: "user", text: "/lead go", command: true })
+  expect(entryOf({ type: "user", turnOrigin: "human", message: { role: "user", content: "<bash-stdout></bash-stdout><bash-stderr>retired</bash-stderr>" } })).toEqual({ from: "system", text: "retired" })
+  expect(entryOf({ type: "user", turnOrigin: "human", message: { role: "user", content: "<bash-input>ls</bash-input><bash-stdout>a</bash-stdout><bash-stderr></bash-stderr>" } })).toEqual({ from: "user", text: "!ls", command: true })
   expect(entryOf({ type: "user", turnOrigin: "human", message: { role: "user", content: [{ type: "text", text: "<system-reminder>only a pasted reminder</system-reminder>" }] } })).toEqual({ from: "user", text: "<system-reminder>only a pasted reminder</system-reminder>" })
   expect(entryOf({ type: "user", turnOrigin: "human", message: { role: "user", content: [{ type: "text", text: "<system-reminder>r</system-reminder>" }, { type: "text", text: "typed" }] } })).toEqual({ from: "user", text: "typed" })
   expect(entryOf({ type: "user", message: { role: "user", content: "<command-name></command-name><command-args>x</command-args>" } })).toBeUndefined()

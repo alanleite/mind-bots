@@ -158,10 +158,40 @@ const notification = (text: string) => {
   const close = "</task-notification>"
   return trimmed.startsWith("<task-notification>") && trimmed.indexOf(close) === trimmed.length - close.length && trimmed.indexOf("<task-notification>", 1) < 0
 }
+const markup = (text: string): string[] | undefined => {
+  const bodies: string[] = []
+  let at = 0
+  for (;;) {
+    while (at < text.length && /\s/.test(text[at]!)) at += 1
+    if (at === text.length) return bodies.length > 0 ? bodies : undefined
+    const open = /^<([a-z][\w-]*)(?:\s[^>]*)?>/.exec(text.slice(at))
+    if (!open) return undefined
+    const close = text.indexOf(`</${open[1]}>`, at + open[0].length)
+    if (close < 0) return undefined
+    bodies.push(text.slice(at + open[0].length, close))
+    at = close + open[1]!.length + 3
+  }
+}
+
+const injectedNote = (bodies: string[]) => {
+  const first = bodies
+    .flatMap((body) => body.replace(/<[^>]*>/g, "").split("\n"))
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .find((line) => line !== "")
+  return clip(first ?? "Message from the harness", 160)
+}
+
+const injected = (line: Line, text: string): Entry | undefined => {
+  if (typed(line) && line.turnOrigin !== "host_synthetic") return undefined
+  const bodies = markup(text)
+  if (line.turnOrigin === "host_synthetic" || line.origin?.kind === "peer") return { from: "system", text: injectedNote(bodies ?? [text]) }
+  return bodies && !slashCommand(text) && !shellInput(text) && !localOutput(text) && !shellOutput(text) && !noise(text) ? { from: "system", text: injectedNote(bodies) } : undefined
+}
+
 const noise = wrapped(["system-reminder", "local-command-caveat", "user-prompt-submit-hook"])
 const slashCommand = wrapped(["command-name", "command-message", "command-args"])
 const localOutput = wrapped(["local-command-stdout", "local-command-stderr"])
-const shellInput = wrapped(["bash-input"])
+const shellInput = (text: string) => text.trimStart().startsWith("<bash-input>") && wrapped(["bash-input", "bash-stdout", "bash-stderr"])(text)
 const shellOutput = wrapped(["bash-stdout", "bash-stderr"])
 
 const noteLimit = 300
@@ -206,14 +236,14 @@ const notified = (text: string, at: number): Entry => ({ from: "system", ...task
 
 const typed = (line: Line) => line.origin?.kind === "human" || line.turnOrigin === "human" || line.promptSource === "typed"
 
-const textEntry = (content: unknown, human: boolean): Entry | undefined => {
+const textEntry = (content: unknown, human: boolean, verbatim: boolean): Entry | undefined => {
   const texts = blocks(content)
     .filter((block) => block.type === "text" && typeof block.text === "string")
     .map((block) => block.text as string)
   const kept = texts.filter((text) => !noise(text))
   const text = (human && kept.length === 0 ? texts : kept).join("\n")
   if (text.trim() === "") return undefined
-  if (human) return { from: "user", text }
+  if (verbatim) return { from: "user", text }
   if (slashCommand(text)) {
     const name = field(text, "command-name") ?? ""
     const args = field(text, "command-args") ?? ""
@@ -243,7 +273,7 @@ export const entryOf = (line: Line): Entry | undefined => {
     if (attachment?.type !== "queued_command") return undefined
     const text = joined(attachment.prompt)
     if (attachment.commandMode === "task-notification" || fromTask(attachment, text)) return notified(text, instant(attachment, line))
-    return textEntry(attachment.prompt, typed(attachment))
+    return injected(attachment, text) ?? textEntry(attachment.prompt, typed(attachment), attachment.promptSource === "typed")
   }
   if (line.type !== "user" || blocks(line.message?.content).some((block) => block.type === "tool_result")) return undefined
   const text = joined(line.message?.content)
@@ -251,7 +281,7 @@ export const entryOf = (line: Line): Entry | undefined => {
   if (line.isMeta === true || line.isCompactSummary === true || line.isVisibleInTranscriptOnly === true) return undefined
   if (fromTask(line, text)) return notified(text, timeOf(line))
   if (line.promptSource === "system" || interruption.test(text.trim())) return undefined
-  return textEntry(line.message?.content, typed(line))
+  return injected(line, text) ?? textEntry(line.message?.content, typed(line), line.promptSource === "typed")
 }
 
 const sooner = (at: number) => (Number.isNaN(at) ? -Infinity : at)
