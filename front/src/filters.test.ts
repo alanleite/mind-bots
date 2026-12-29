@@ -72,7 +72,9 @@ test("the harness fact decides, not the position: subagent, parent or creator se
   expect(creatorRef({ ...agent({ ref: "x" }), harness: { createdBy: { kind: "session", ref: "c" } } })).toBe("c")
   expect(creatorRef({ ...agent({ ref: "x" }), harness: { createdBy: { kind: "automation" } } })).toBeUndefined()
   expect(creatorRef({ ...agent({ ref: "x" }), harness: { createdBy: { kind: "session", ref: "c" }, interaction: { human: true } } })).toBeUndefined()
-  expect(creatorRef({ ...sub("x", "lead"), harness: { parent: "lead", interaction: { human: true } } })).toBeUndefined()
+  expect(creatorRef({ ...sub("x", "lead"), harness: { interaction: { human: true } } })).toBe("lead")
+  expect(creatorRef({ ...agent({ ref: "x" }), harness: { parent: "p", interaction: { human: true } } })).toBe("p")
+  expect(creatorRef({ ...sub("x", "lead"), harness: { parent: "lead", interaction: { human: true } } })).toBe("lead")
   const dragged: MindMap = {
     ...map,
     nodes: {

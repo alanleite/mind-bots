@@ -141,15 +141,12 @@ const withSubagent = (): CoreState => {
   return ok(act(free, { type: "createNode", id: "sibling", parent: "s1", title: "sibling" })).state
 }
 
-test("a subagent with an owner does not leave the owner session's node, but can be reordered within it", () => {
+test("a subagent with an owner cannot be moved, not even within the owner session's node; a free subagent and the owner session still move", () => {
   const current = withSubagent()
   expect(current.map.nodes["agent:sub_1"]!.agent!.owner).toBe("ses_1")
-  expect(error(act(current, { type: "moveNode", id: "agent:sub_1", parent: "root" }))).toBe('the subagent belongs to session "session" and can only be reordered within it')
-  expect(error(act(current, { type: "moveNode", id: "agent:sub_1", parent: "sibling" }))).toContain("can only be reordered within it")
-  expect(ok(act(current, { type: "moveNode", id: "agent:sub_1", parent: "s1", after: "sibling" })).events).toEqual([
-    { type: "nodeMoved", id: "agent:sub_1", parent: "s1", order: expect.any(Number) },
-    { type: "nodeChanged", id: "agent:sub_1", changes: { agent: expect.objectContaining({ harness: expect.objectContaining({ interaction: { human: true } }) }) } },
-  ])
+  expect(error(act(current, { type: "moveNode", id: "agent:sub_1", parent: "root" }))).toBe('the subagent belongs to session "session" and stays where its owner put it')
+  expect(error(act(current, { type: "moveNode", id: "agent:sub_1", parent: "sibling" }))).toContain("stays where its owner put it")
+  expect(error(act(current, { type: "moveNode", id: "agent:sub_1", parent: "s1", after: "sibling" }))).toContain("stays where its owner put it")
   expect(ok(act(current, { type: "moveNode", id: "agent:sub_livre", parent: "root" })).events).toHaveLength(2)
   expect(ok(act(current, { type: "moveNode", id: "s1", parent: "s2" })).state.map.nodes["agent:sub_1"]!.parent).toBe("s1")
 })

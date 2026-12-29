@@ -63,9 +63,9 @@ export const asksUser = (agent: Agent | undefined): boolean => agent !== undefin
 const busy = (node: MapNode): boolean => node.agent !== undefined && (node.agent.state === "working" || needsUser(node.agent))
 
 export const creatorRef = (agent: Agent): string | undefined => {
-  if (agent.harness?.interaction?.human === true) return undefined
   if (agent.owner !== undefined) return agent.owner
   if (agent.harness?.parent !== undefined) return agent.harness.parent
+  if (agent.harness?.interaction?.human === true) return undefined
   return agent.harness?.createdBy?.kind === "session" ? agent.harness.createdBy.ref : undefined
 }
 

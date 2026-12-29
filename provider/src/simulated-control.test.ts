@@ -175,7 +175,7 @@ test("a simulated subagent belongs to the session that created it: it does not l
   await settle()
   expect(border.state().map.nodes["agent:new-1.a"]).toMatchObject({ parent: "n1", agent: { owner: "new-1" } })
   expect(await border.act({ type: "moveNode", id: "agent:new-1.a", parent: "root" })).toMatchObject({ ok: false })
-  expect(await border.act({ type: "moveNode", id: "agent:new-1.a", parent: "n1", after: "agent:new-1.b" })).toMatchObject({ ok: true })
+  expect(await border.act({ type: "moveNode", id: "agent:new-1.a", parent: "n1", after: "agent:new-1.b" })).toMatchObject({ ok: false })
   await border.act({ type: "createNode", id: "project", parent: "root", title: "Project" })
   expect(await border.act({ type: "moveAgent", id: "n1", to: "project" })).toMatchObject({ ok: true })
   expect(["agent:new-1.a", "agent:new-1.b"].map((id) => border.state().map.nodes[id]!.parent)).toEqual(["project", "project"])

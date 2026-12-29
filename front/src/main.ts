@@ -921,7 +921,7 @@ const createRec = (id: string): Rec => {
       return
     }
     select(id)
-    if (isRealId(id) && map!.nodes[id].parent !== null && id !== view.map.rootId) {
+    if (isRealId(id) && map!.nodes[id].parent !== null && id !== view.map.rootId && map!.nodes[id].agent?.owner === undefined) {
       drag = { id, sx: event.clientX, sy: event.clientY, active: false, ghost: null, drop: null }
     }
   })
