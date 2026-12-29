@@ -1589,7 +1589,7 @@ const render = (animate = true) => {
   const closedSections = Object.keys(filtered.sections).filter((id) => !openSections.has(id))
   const shut = new Set([...collapsed, ...quiet, ...closedSections])
   shut.delete(shown.rootId)
-  const shelved = focused ? [] : archivedNodes(map).map((node) => ({ node, inside: subtreeSize(node.id) - 1, from: originOf(map!, node.id), what: whatOf(map!, node) }))
+  const shelved = focused || !openGroups.has(shelfId) ? [] : archivedNodes(map).map((node) => ({ node, inside: subtreeSize(node.id) - 1, from: originOf(map!, node.id), what: whatOf(map!, node) }))
   view = buildView(shown, shut, openGroups, closedSides, rootSideOf, filtered.sections, shelved)
   renderViews()
   renderCrumbs()
