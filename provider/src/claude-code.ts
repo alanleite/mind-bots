@@ -306,9 +306,14 @@ export const createClaudeCodeProvider = (config: ClaudeCodeConfig): Provider => 
     return { state: end.status === "failed" ? "failed" : "done", resumed: !Number.isNaN(end.at) && replied > end.at }
   }
 
+  const orphaned = (entry: Entry) => {
+    const started = entry.parent === undefined ? undefined : registry.get(entry.parent)?.startedAt
+    return started !== undefined && entry.mtimeMs < started
+  }
+
   const over = (entry: Entry) => {
     const end = endOf(entry)
-    return end ? !end.resumed : entry.finished === true
+    return end ? !end.resumed : entry.finished === true || orphaned(entry)
   }
 
   const isRunning = (entry: Entry): boolean => {

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { MindMap } from "../../core/index"
@@ -798,4 +798,25 @@ test("a subagent's state follows the task notification of its owner, even before
   expect(state("nest")).toBe("working")
   writeFileSync(join(project, A, "subagents", "agent-nest.jsonl"), sidechain("again", 3))
   await until(() => state("inner") === "working")
+})
+
+test("a subagent with no ending notice whose transcript was last written before its owner's current process started is done, and one written since keeps working", async () => {
+  const live = new Set([79])
+  const { provider, project, root, work } = await setup({ alive: (pid) => live.has(pid) })
+  const started = Date.now()
+  const write = (agent: string, at: number) => {
+    const file = join(project, A, "subagents", `agent-${agent}.jsonl`)
+    writeFileSync(join(project, A, "subagents", `agent-${agent}.meta.json`), JSON.stringify({ description: agent }))
+    writeFileSync(file, `${JSON.stringify({ type: "user", isSidechain: true, cwd: work, message: { role: "user", content: "work" } })}\n`)
+    utimesSync(file, new Date(at), new Date(at))
+  }
+  write("old", started - 60_000)
+  write("new", started + 1_000)
+  writeFileSync(join(root, "sessions", "79.json"), JSON.stringify({ pid: 79, sessionId: A, status: "busy", entrypoint: "cli", startedAt: started }))
+  const border = createBorder(empty(), { [claudeCodeName]: provider })
+  await provider.observe!(border.host, { control: true })
+  await border.act({ type: "importSession", provider: claudeCodeName, ref: A })
+  const state = (agent: string) => border.state().map.nodes[`agent:${A}:${agent}`]?.agent?.state
+  await until(() => state("new") === "working")
+  expect(state("old")).toBe("done")
 })

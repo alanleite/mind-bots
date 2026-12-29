@@ -178,7 +178,7 @@ const clock = (ms: number) => {
   return `${big}${unit === "s" ? "m" : "h"}${small > 0 ? ` ${small}${unit}` : ""}`
 }
 
-const endings: Record<string, string> = { completed: "finished", failed: "failed", killed: "was stopped" }
+const endings: Record<string, string> = { completed: "finished", failed: "failed", killed: "was stopped", stopped: "did not finish" }
 
 const count = (text: string, tag: string) => {
   const raw = field(text, tag)
@@ -755,13 +755,13 @@ export const claudeModels = (response: Line | undefined): ModelInfo[] => {
   })
 }
 
-export type Running = { pid: number; status: string; via?: string }
+export type Running = { pid: number; status: string; via?: string; startedAt?: number }
 
 export const registryOf = (entries: Line[], alive: (pid: number) => boolean): Map<string, Running> =>
   new Map(
     entries.flatMap((entry): [string, Running][] =>
       typeof entry.sessionId === "string" && typeof entry.pid === "number" && alive(entry.pid)
-        ? [[entry.sessionId, { pid: entry.pid, status: typeof entry.status === "string" ? entry.status : "busy", ...(typeof entry.entrypoint === "string" ? { via: entry.entrypoint } : {}) }]]
+        ? [[entry.sessionId, { pid: entry.pid, status: typeof entry.status === "string" ? entry.status : "busy", ...(typeof entry.entrypoint === "string" ? { via: entry.entrypoint } : {}), ...(Number.isFinite(entry.startedAt) ? { startedAt: entry.startedAt } : {}) }]]
         : [],
     ),
   )

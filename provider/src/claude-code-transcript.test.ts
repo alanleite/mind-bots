@@ -142,7 +142,7 @@ test("models from the CLI initialize: one per resolved model, with the effort le
 
 test("process registry: only live processes count; state and client come from the file", async () => {
   const entry = await Bun.file(join(fixtures, "registry.json")).json()
-  expect(registryOf([entry, { ...entry, pid: 1, sessionId: "dead" }], (pid) => pid === 4242)).toEqual(new Map([[entry.sessionId, { pid: 4242, status: "busy", via: "opencode" }]]))
+  expect(registryOf([entry, { ...entry, pid: 1, sessionId: "dead" }], (pid) => pid === 4242)).toEqual(new Map([[entry.sessionId, { pid: 4242, status: "busy", via: "opencode", startedAt: 1773666000000 }]]))
 })
 
 test("project folder and subagent refs", () => {
@@ -366,6 +366,10 @@ test("task notification note: failed and unknown endings, no summary, no usage",
     task: { id: "a1", status: "failed", at: Number.NaN },
   })
   expect(taskNote("<task-notification><task-id>b1</task-id><status>killed</status></task-notification>")).toEqual({ text: "Background task was stopped", task: { id: "b1", status: "killed", at: Number.NaN } })
+  expect(taskNote('<task-notification><task-id>c1</task-id><status>stopped</status><summary>Background agent "Restore" didn\'t finish before the previous session ended</summary></task-notification>')).toEqual({
+    text: 'Background agent "Restore" didn\'t finish before the previous session ended',
+    task: { id: "c1", status: "stopped", at: Number.NaN },
+  })
   expect(taskNote("<task-notification></task-notification>")).toEqual({ text: "Background task finished" })
   expect(taskNote("<task-notification><summary>Background command \"a &amp;&amp; b &lt; c\" completed</summary></task-notification>").text).toBe('Background command "a && b < c" completed')
 })
