@@ -25,7 +25,7 @@ import { pastedTargets, shownTitle, urlOf } from "./link"
 import { resolvePath } from "./ref-line"
 import { linkTarget } from "./markdown"
 import { dropActions, findDrop, type Drop } from "./drop"
-import { active, applyFilters, isSilent, parseFilters, withoutArchived, type Filtered, type Filters, type Tally, type Toggle } from "./filters"
+import { active, applyFilters, failedAlone, isSilent, parseFilters, withoutArchived, type Filtered, type Filters, type Tally, type Toggle } from "./filters"
 import { agentHeight, balancedRoom, bends, breakLines, branchPath, branchShape, depthOf, layoutSides, rootStroke, strokeOf, type Box, type Size } from "./layout"
 import { navigate, type Direction } from "./navigation"
 import { createImporter } from "./importer"
@@ -1690,7 +1690,7 @@ const render = (animate = true) => {
   }
   if (opening && boxes[view.map.rootId]) {
     const rootId = view.map.rootId
-    const pick = (states: string[]) => Object.keys(boxes).filter((id) => id === rootId || states.includes(view.map.nodes[id].agent?.state ?? ""))
+    const pick = (states: string[]) => Object.keys(boxes).filter((id) => id === rootId || (states.includes(view.map.nodes[id].agent?.state ?? "") && (view.map.nodes[id].agent?.state !== "failed" || failedAlone(view.map.nodes[id].agent))))
     const frameOf = (ids: string[]) => {
       const left = Math.min(...ids.map((id) => boxes[id].x))
       const right = Math.max(...ids.map((id) => boxes[id].x + boxes[id].w))

@@ -1,4 +1,5 @@
-import type { AgentState, MindMap } from "./core"
+import type { MindMap } from "./core"
+import { failedAlone } from "./filters"
 
 export const focusKey = "mv.foco"
 
@@ -55,7 +56,6 @@ export const focusMap = (map: MindMap, focus: string | null): MindMap => {
   return { rootId: focus, nodes }
 }
 
-const calling: ReadonlySet<AgentState> = new Set(["waiting_user", "failed"])
 
 export const callsOutside = (map: MindMap, focus: string | null): { waiting: number; failed: number } => {
   if (focus === null || !map.nodes[focus]) return { waiting: 0, failed: 0 }
@@ -63,7 +63,7 @@ export const callsOutside = (map: MindMap, focus: string | null): { waiting: num
   let waiting = 0
   let failed = 0
   for (const node of Object.values(map.nodes)) {
-    if (inside.has(node.id) || !node.agent || !calling.has(node.agent.state)) continue
+    if (inside.has(node.id) || !node.agent || (node.agent.state !== "waiting_user" && !failedAlone(node.agent))) continue
     if (node.agent.state === "failed") failed += 1
     else waiting += 1
   }

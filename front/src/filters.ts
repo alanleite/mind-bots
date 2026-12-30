@@ -55,8 +55,11 @@ export const parseFilters = (raw: string | null): Filters => {
   }
 }
 
+export const failedAlone = (agent: Pick<Agent, "state" | "owner" | "harness"> | undefined): boolean =>
+  agent !== undefined && agent.state === "failed" && agent.owner === undefined && agent.harness?.parent === undefined
+
 export const needsUser = (agent: Agent | undefined): boolean =>
-  agent !== undefined && (agent.state === "waiting_user" || agent.state === "failed" || (agent.pending?.length ?? 0) > 0)
+  agent !== undefined && (agent.state === "waiting_user" || failedAlone(agent) || (agent.pending?.length ?? 0) > 0)
 
 export const asksUser = (agent: Agent | undefined): boolean => agent !== undefined && (agent.state === "waiting_user" || (agent.pending?.length ?? 0) > 0)
 

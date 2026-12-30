@@ -1,6 +1,6 @@
 import { t } from "./i18n"
 import type { MapNode, MindMap } from "./core"
-import { isSectionId, sectionOwner, type Tally } from "./filters"
+import { failedAlone, isSectionId, sectionOwner, type Tally } from "./filters"
 
 type Sections = Readonly<Record<string, Tally>>
 
@@ -121,7 +121,7 @@ export const nearestVisible = (view: View, real: MindMap, id: string | null, up?
   return real.rootId
 }
 
-const busy = new Set(["working", "waiting_user", "failed"])
+const busy = new Set(["working", "waiting_user"])
 
 export const quietBranches = (map: MindMap, lively: (id: string) => boolean = () => false): string[] => {
   const kids: Record<string, string[]> = Object.create(null)
@@ -137,7 +137,7 @@ export const quietBranches = (map: MindMap, lively: (id: string) => boolean = ()
   const quiet: string[] = []
   for (const id of order.reverse()) {
     const below = (kids[id] ?? []).some((kid) => active[kid]) || lively(id)
-    active[id] = below || busy.has(map.nodes[id].agent?.state ?? "")
+    active[id] = below || busy.has(map.nodes[id].agent?.state ?? "") || failedAlone(map.nodes[id].agent)
     if (!below && kids[id] && id !== map.rootId) quiet.push(id)
   }
   return quiet

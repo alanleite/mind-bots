@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import type { Agent, MapNode, MindMap } from "./core"
-import { applyFilters, creatorRef, defaultFilters, isSilent, lastActivityOf, parseFilters, sectionId } from "./filters"
+import { applyFilters, creatorRef, defaultFilters, failedAlone, isSilent, lastActivityOf, needsUser, parseFilters, sectionId } from "./filters"
 
 const day = 24 * 60 * 60 * 1000
 const now = Date.parse("2026-12-26T12:00:00Z")
@@ -323,4 +323,17 @@ test("a subagent waiting for you leaves the collapsed section and sits right bef
   expect(reach(nested, "s31")).toEqual(["root", "proj", "lead", "s3", "s31"])
   const hidden = applyFilters(deeper, { ...defaultFilters, dynamic: false }, now, none)
   expect(reach(hidden, "s31")).toEqual(["root", "proj", "lead", "s3", "s31"])
+})
+
+test("a subagent that failed does not call the user: its failure went to the owner session, which handles it; a session failing on its own still calls", () => {
+  const owned = sub("s9", "lead", "failed")
+  const harnessChild = { ...agent({ ref: "h9", state: "failed" }), harness: { parent: "lead" } } as Agent
+  const alone = agent({ ref: "solo", state: "failed" })
+  expect([failedAlone(owned), needsUser(owned)]).toEqual([false, false])
+  expect([failedAlone(harnessChild), needsUser(harnessChild)]).toEqual([false, false])
+  expect([failedAlone(alone), needsUser(alone)]).toEqual([true, true])
+  const withFailed: MindMap = { ...map, nodes: { ...map.nodes, s9: node("s9", "lead", { order: 20, agent: owned }) } }
+  const on = applyFilters(withFailed, defaultFilters, now, none)
+  expect(on.map.nodes.s9.parent).toBe(sectionId("lead"))
+  expect(on.sections[sectionId("lead")]?.needs).toBe(applyFilters(map, defaultFilters, now, none).sections[sectionId("lead")]?.needs)
 })
