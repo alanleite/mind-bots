@@ -600,6 +600,7 @@ export const en = {
   "schedulePanel.when": "When",
   "schedulePanel.workdays": "Weekdays",
   "session.activityCommand": "Running",
+  "session.activityCompacting": "Compacting the conversation",
   "session.activityDelegating": "Delegating",
   "session.activityFile": "File",
   "session.activityOther": "Working",

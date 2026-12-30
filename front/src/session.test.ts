@@ -211,3 +211,8 @@ test("a request message shows the model's description after what will run; the p
   expect(shownText(asked, [asked])).toBe("Bash: touch a\n\n— not a note\n\nCreate a")
   expect(shownText({ from: "agent", text: "Bash: ls", request: { id: "r2", kind: "permission" } }, [])).toBe("Bash: ls")
 })
+
+test("compacting the conversation shows as its own line, without repeating the label", () => {
+  expect(activityLine({ state: "working", activity: "compacting the conversation", activityKind: "compacting" })).toEqual({ kind: "compacting", name: "Compacting the conversation", label: "" })
+  expect(activityLine({ state: "idle", activity: "compacting the conversation", activityKind: "compacting" })).toBeNull()
+})

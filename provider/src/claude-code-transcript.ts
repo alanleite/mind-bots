@@ -700,6 +700,7 @@ export const translateStream = (state: StreamState, ref: string, message: Line):
     }
     return { state, events: [] }
   }
+  if (message.type === "system" && message.subtype === "status" && message.status === "compacting") return { state, events: [{ type: "agentActivity", agentRef: ref, activity: "compacting the conversation", kind: "compacting" }] }
   if (message.type === "control_request" && message.request?.subtype === "can_use_tool" && typeof message.request_id === "string") {
     const request = message.request
     const tool = String(request.tool_name ?? "")

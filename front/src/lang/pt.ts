@@ -602,6 +602,7 @@ export const pt: Record<keyof typeof en, string> = {
   "schedulePanel.when": "Quando",
   "schedulePanel.workdays": "Dias úteis",
   "session.activityCommand": "Executando",
+  "session.activityCompacting": "Compactando a conversa",
   "session.activityDelegating": "Delegando",
   "session.activityFile": "Arquivo",
   "session.activityOther": "Trabalhando",

@@ -8,7 +8,7 @@ export type Attachment = { ref: string; name: string; mime: string }
 export type AgentRole = "orchestrator" | "lead" | "subagent"
 export type GroupColor = "red" | "orange" | "yellow" | "green" | "teal" | "blue" | "purple" | "pink"
 export type AgentState = "working" | "waiting_user" | "idle" | "done" | "failed"
-export type ActivityKind = "thinking" | "writing" | "command" | "file" | "web" | "delegating" | "waiting" | "other"
+export type ActivityKind = "thinking" | "writing" | "command" | "file" | "web" | "delegating" | "waiting" | "compacting" | "other"
 
 export type TaskStatus = "pending" | "in_progress" | "done"
 

@@ -450,3 +450,8 @@ test("the same notice read twice under one entry id keeps its first time, and th
   expect(lastReply([reply("2026-12-20T10:00:05.000Z"), reply("2026-12-20T10:00:03.000Z"), reply("2026-12-20T10:00:09.000Z", "<synthetic>"), persisted])).toBe(Date.parse("2026-12-20T10:00:05.000Z"))
   expect(lastReply([persisted])).toBeUndefined()
 })
+
+test("the CLI starting to compact becomes the compacting activity, and the status that ends it adds nothing", () => {
+  expect(translateStream(initialStream(), "s1", { type: "system", subtype: "status", status: "compacting", session_id: "s1" }).events).toEqual([{ type: "agentActivity", agentRef: "s1", activity: "compacting the conversation", kind: "compacting" }])
+  expect(translateStream(initialStream(), "s1", { type: "system", subtype: "status", status: null, compact_result: "success", session_id: "s1" }).events).toEqual([])
+})

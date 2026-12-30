@@ -2,7 +2,7 @@ import { folderOf, getNode, isSide } from "./map"
 import { scheduleError } from "./schedule"
 import type { Attachment, Conversations, MapNode, MindMap, StateValidation, Validation } from "./types"
 
-export const ACTIVITY_KINDS = ["thinking", "writing", "command", "file", "web", "delegating", "waiting", "other"] as const
+export const ACTIVITY_KINDS = ["thinking", "writing", "command", "file", "web", "delegating", "waiting", "compacting", "other"] as const
 export const isActivityKind = (value: unknown): boolean => ACTIVITY_KINDS.includes(value as (typeof ACTIVITY_KINDS)[number])
 
 export const GROUP_COLORS = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"] as const

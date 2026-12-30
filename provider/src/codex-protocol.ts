@@ -123,7 +123,7 @@ export const itemActivity = (item: Line): { kind: ActivityKind; activity: string
     case "dynamicToolCall":
       return { kind: "other", activity: `using ${String(item.tool ?? "tool")}` }
     case "contextCompaction":
-      return { kind: "other", activity: "compacting the conversation" }
+      return { kind: "compacting", activity: "compacting the conversation" }
     default:
       return undefined
   }

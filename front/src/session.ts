@@ -156,10 +156,11 @@ const activityName = (kind: ActivityKind): string =>
     web: () => t("session.activityWeb"),
     delegating: () => t("session.activityDelegating"),
     waiting: () => t("session.activityWaiting"),
+    compacting: () => t("session.activityCompacting"),
     other: () => t("session.activityOther"),
   })[kind]()
 
-const generic = new Set(["pensando", "respondendo", "escrevendo", "trabalhando", "esperando voc\u00ea", "thinking", "responding", "writing", "working"])
+const generic = new Set(["pensando", "respondendo", "escrevendo", "trabalhando", "esperando voc\u00ea", "thinking", "responding", "writing", "working", "compacting the conversation"])
 
 export const activityLine = (agent: Pick<Agent, "activity" | "activityKind" | "state">): { kind: ActivityKind; name: string; label: string } | null => {
   if (agent.state !== "working" && agent.state !== "waiting_user") return null
